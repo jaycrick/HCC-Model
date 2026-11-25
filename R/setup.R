@@ -72,6 +72,21 @@ ADH_IDS <- c("Low", "Med", "High")
 ADH_PI_NAMES <- paste0("Pi_", ADH_IDS)
 ADH_ATT_NAMES <- paste0("Att_", ADH_IDS)
 
+# Confirmatory-test (work-up) parameters of paper 2; all optional. Absent names
+# take CONF_DEFAULTS, which reproduce the model without a work-up step (no false
+# positives, every positive ultrasound diagnosed in the same month). Paper 1's
+# Parameters.csv has none of them.
+# Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+STAGE_CONF_NAMES <- paste0("Sens_Conf_", STAGE_IDS) # confirmatory sensitivity
+CONF_SCALAR_NAMES <- c("Spec_US", "Spec_Conf", "Conf_delay")
+CONF_NAMES <- c(CONF_SCALAR_NAMES, STAGE_CONF_NAMES)
+CONF_DEFAULTS <- as.list(c(
+  Spec_US = 1,
+  Spec_Conf = 1,
+  Conf_delay = 0,
+  setNames(rep(1, length(STAGE_CONF_NAMES)), STAGE_CONF_NAMES)
+))
+
 # ----- Default parameters (point estimates) -----------------------------------
 
 #' Read a Parameters CSV into a named list.
@@ -152,6 +167,10 @@ tex_label <- function(base, sub, italic = TRUE, star = FALSE) {
 tex_param_names <- names(params_def)
 TeX_labels <- lapply(tex_param_names, function(nm) {
   parts <- strsplit(nm, "_", fixed = TRUE)[[1]]
+  if (nm %in% CONF_NAMES) {
+    # Spec_US, Spec_Conf, Conf_delay, Sens_Conf_X: subscript = rest of the name
+    return(tex_label(parts[1], paste(parts[-1], collapse = "\\_"), italic = FALSE))
+  }
   if (nm == "p_NA") {
     # `NA` needs backticks in plotmath, so TeX() cannot be used here
     return(expression(italic(p)[`NA`]))
@@ -193,9 +212,15 @@ group_labels <- c(
   p = "Monthly Risk",
   Sym = "Monthly probability\nof symptoms"
 )
+# The confirmatory-test group exists only for a paper whose Parameters.csv has
+# those parameters (paper 2), so paper 1's facets are unchanged.
+if (any(CONF_NAMES %in% names(params_def))) {
+  group_labels <- c(group_labels, Conf = "Confirmatory\nwork-up")
+}
 
 #' Group of each parameter: the adherence parameters, else the name prefix
-#' (Sens, L, p = transition probabilities incl. p_HCC, Sym).
+#' (Sens, L, p = transition probabilities incl. p_HCC, Sym; Conf = the
+#' confirmatory-test parameters of paper 2).
 #'
 #' Ref: none (plot grouping; groups follow the Fig. 2D panels).
 #'
@@ -205,7 +230,11 @@ param_group <- function(nm) {
   ifelse(
     nm %in% ADHERENCE_PARAMS,
     "Adherence",
-    vapply(strsplit(nm, "_", fixed = TRUE), `[`, "", 1)
+    ifelse(
+      nm %in% CONF_NAMES,
+      "Conf",
+      vapply(strsplit(nm, "_", fixed = TRUE), `[`, "", 1)
+    )
   )
 }
 
@@ -234,7 +263,15 @@ param_group <- function(nm) {
   Sens_A = "Stage A",
   Sens_B = "Stage B",
   Sens_C = "Stage C",
-  Sens_D = "Stage D"
+  Sens_D = "Stage D",
+  Spec_US = "Ultrasound specificity",
+  Spec_Conf = "Confirmatory specificity",
+  Conf_delay = "Months to confirmatory test",
+  Sens_Conf_0 = "Stage 0",
+  Sens_Conf_A = "Stage A",
+  Sens_Conf_B = "Stage B",
+  Sens_Conf_C = "Stage C",
+  Sens_Conf_D = "Stage D"
 )
 
 # The single lookup: one row per parameter of `params_def`.

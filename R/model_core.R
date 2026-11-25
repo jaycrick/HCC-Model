@@ -27,6 +27,9 @@ SYM_B_RATIO <- 8
 #' This is what stops a typo such as `p_att` from silently returning the
 #' baseline (finding C2).
 #'
+#' The optional confirmatory-test parameters (`CONF_NAMES`, paper 2) are always
+#' accepted, also when `params` does not contain them (paper 1's CSV does not).
+#'
 #' Ref: none (code safeguard, not part of the publication's model).
 #'
 #' @param params     Named list of parameters (e.g. `params_def`).
@@ -40,7 +43,7 @@ modify_params <- function(params, overrides) {
   if (is.null(nms) || any(nms == "")) {
     stop("unnamed parameter override(s); all overrides must be named")
   }
-  unknown <- setdiff(nms, names(params))
+  unknown <- setdiff(nms, c(names(params), CONF_NAMES))
   if (length(unknown) > 0) {
     stop("unknown parameter(s): ", paste(unknown, collapse = ", "))
   }
@@ -139,6 +142,95 @@ n_cohorts <- function(params, ...) {
   max(lengths(params), lengths(list(...)))
 }
 
+#' Confirmatory-test parameters of `params`, with defaults for absent names.
+#'
+#' Returns all of `CONF_NAMES` (Spec_US, Spec_Conf, Conf_delay, Sens_Conf_0..D).
+#' Names missing from `params` (paper 1) take `CONF_DEFAULTS`, which reproduce
+#' the model without a work-up step. Adherence parameters are not touched; see
+#' `due_class_params()` for those.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param params  Named parameter list (elements of length 1 or N).
+#' @return Named list over `CONF_NAMES`.
+conf_params <- function(params) {
+  out <- CONF_DEFAULTS
+  have <- intersect(CONF_NAMES, names(params))
+  out[have] <- params[have]
+  out
+}
+
+#' Are all confirmatory-test parameters at their defaults?
+#'
+#' TRUE means every positive ultrasound is a diagnosis in the same month, which
+#' is the model of paper 1; the engines then take their original code path. Also
+#' checks that `Conf_delay` is 0 or 1 and the same for all N cohorts.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param conf  List from `conf_params()`.
+#' @return TRUE or FALSE.
+conf_is_default <- function(conf) {
+  delay <- unique(conf$Conf_delay)
+  if (length(delay) != 1 || !(delay %in% c(0, 1))) {
+    stop("Conf_delay must be 0 or 1, the same for every cohort")
+  }
+  identical(
+    lapply(conf, function(x) unique(as.numeric(x))),
+    lapply(CONF_DEFAULTS, as.numeric)
+  )
+}
+
+#' Confirmatory-test outcomes for people sent to work-up (N x 7 by true state).
+#'
+#' Cirrhosis people (column 1) are falsely diagnosed with probability
+#' `1 - Spec_Conf`; HCC people of stage X (columns 2-6) are diagnosed with
+#' probability `Sens_Conf_X`. Everyone else returns to surveillance. Columns 1
+#' and 7 of `sens` are 0, so `dx` never has Cirrhosis or Mortality counts.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param pos   N x 7 people having the confirmatory test.
+#' @param sens  N x 7 matrix `cbind(0, Sens_Conf_0..D, 0)`.
+#' @param spec  Length-N `Spec_Conf`.
+#' @return List: `dx` (N x 7 true diagnoses), `false` (length N false
+#'   diagnoses), `back` (N x 7 returned undiagnosed), `missed` (N x 5).
+conf_workup <- function(pos, sens, spec) {
+  dx <- pos * sens
+  back <- pos - dx
+  false <- pos[, 1] * (1 - spec)
+  back[, 1] <- pos[, 1] - false
+  list(dx = dx, false = false, back = back, missed = back[, 2:6, drop = FALSE])
+}
+
+#' Add the confirmatory-step counts to an engine's result list.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param res        List with `dx`, `undiagnosed` (and `scans`).
+#' @param recalls    N x 7 recalls by true state.
+#' @param conf_tests Length-N confirmatory tests run.
+#' @param false_dx   Length-N false diagnoses.
+#' @param missed     N x 5 missed at the confirmatory test.
+#' @param rec        N x 7 people still in Recall at the end.
+#' @return `res` with `recalls`, `fp_recalls`, `conf_tests`, `false_dx`,
+#'   `missed_at_conf` and `in_recall` added.
+conf_result <- function(res, recalls, conf_tests, false_dx, missed, rec) {
+  colnames(recalls) <- colnames(rec) <- stage_list
+  colnames(missed) <- stage_list[2:6]
+  c(
+    res,
+    list(
+      recalls = recalls,
+      fp_recalls = unname(recalls[, 1]),
+      conf_tests = conf_tests,
+      false_dx = false_dx,
+      missed_at_conf = missed,
+      in_recall = rec
+    )
+  )
+}
+
 #' Vectorised ultrasound detection model: N cohorts at once.
 #'
 #' Same model and same order of operations as the scalar loop (each month:
@@ -157,9 +249,25 @@ n_cohorts <- function(params, ...) {
 #' @param n       Cohort size, length 1 or N.
 #' @param t       Total follow-up in months.
 #' @param m       Ultrasound interval in months.
+#' @param conf    Confirmatory-test parameters, `conf_params(params)` by default.
+#'                At the defaults (every positive ultrasound is diagnosed at
+#'                once, no false positives) the original code path runs.
+#'                Otherwise a positive ultrasound sends the person to a
+#'                confirmatory test in the same month (`Conf_delay = 0`) or the
+#'                next (`Conf_delay = 1`, spent in Recall, where people still
+#'                progress and can present symptomatically); see
+#'                `papers/stochastic/literature/confirmatory_test_spec.md`
+#'                (not in the publication). Cirrhosis people then also attend
+#'                and can be recalled.
 #' @return List with `dx` and `undiagnosed`, both N x 7 matrices with
-#'   colnames `stage_list`.
-screen_cohort_mat <- function(Pr_Att, params, n, t, m) {
+#'   colnames `stage_list`, and the confirmatory-step counts: `recalls` (N x 7
+#'   positive ultrasounds by true state), `fp_recalls` (length N, recalls from
+#'   Cirrhosis), `conf_tests` (length N), `false_dx` (length N, Cirrhosis
+#'   people falsely diagnosed; not in `dx`), `missed_at_conf` (N x 5, stages
+#'   0-D) and `in_recall` (N x 7, still in Recall at month `t`). Then
+#'   `sum(dx) + sum(undiagnosed) + sum(in_recall) + sum(false_dx)` equals the
+#'   total cohort size.
+screen_cohort_mat <- function(Pr_Att, params, n, t, m, conf = conf_params(params)) {
   N <- n_cohorts(params, Pr_Att, n)
   # Ref: Cumming 2024, Fig. 1 (arrow probabilities; p_HCC is annual)
   p <- cbind(
@@ -174,7 +282,11 @@ screen_cohort_mat <- function(Pr_Att, params, n, t, m) {
   # Ref: Cumming 2024, Fig. 1 (attend ultrasound: p_NA, p_CA, p_Att)
   attend <- cbind(0, matrix(rep_len(Pr_Att, N), N, 5), 1)
   vec <- cbind(rep_len(n, N), matrix(0, N, 6)) # undiagnosed per state
+  if (!conf_is_default(conf)) {
+    return(screen_cohort_conf_mat(vec, p, stay, sym_prob, US_probs, Pr_Att, conf, t, m))
+  }
   Dx <- matrix(0, N, 7)
+  recalls <- matrix(0, N, 7)
   for (i in 1:t) {
     # Ref: Cumming 2024, Fig. 1 ("1 month", progress to next BCLC stage)
     vec <- progress_step(vec, p, stay)
@@ -188,10 +300,106 @@ screen_cohort_mat <- function(Pr_Att, params, n, t, m) {
       us <- (vec * attend) * US_probs
       Dx <- Dx + us
       vec <- vec - us
+      recalls <- recalls + us # defaults: every positive is diagnosed at once
     }
   }
   colnames(Dx) <- colnames(vec) <- stage_list
-  list(dx = Dx, undiagnosed = vec)
+  conf_result(
+    list(dx = Dx, undiagnosed = vec),
+    recalls,
+    rowSums(recalls),
+    numeric(N),
+    matrix(0, N, 5),
+    matrix(0, N, 7)
+  )
+}
+
+#' Scheduled-surveillance engine with a confirmatory-test step.
+#'
+#' The non-default path of `screen_cohort_mat()`; same order of operations
+#' with the work-up steps inserted (spec Sec. 2.1). Only columns 1-6 take part
+#' in Recall and in the specificity logic; Mortality (column 7) is removed by
+#' Sym_7 = 1 as before. People returning from a delayed confirmatory test are
+#' held back until after that month's ultrasound, so they are not re-screened
+#' in the month of the test.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param vec       N x 7 undiagnosed people at the start.
+#' @param p         N x 6 progression probabilities.
+#' @param stay      `1 - p`.
+#' @param sym_prob  N x 7 symptomatic detection probabilities.
+#' @param US_probs  N x 7 matrix `cbind(0, Sens_0..D, 1)` (columns 2-6 used).
+#' @param Pr_Att    Attendance probability, length 1 or N.
+#' @param conf      List from `conf_params()` (not all defaults).
+#' @param t         Months.
+#' @param m         Ultrasound interval in months.
+#' @return As `screen_cohort_mat()`.
+screen_cohort_conf_mat <- function(
+  vec,
+  p,
+  stay,
+  sym_prob,
+  US_probs,
+  Pr_Att,
+  conf,
+  t,
+  m
+) {
+  N <- nrow(vec)
+  delay <- unique(conf$Conf_delay)
+  pos_prob <- cbind(1 - rep_len(conf$Spec_US, N), US_probs[, 2:6, drop = FALSE], 0)
+  attend <- matrix(rep_len(Pr_Att, N), N, 7)
+  sens <- cbind(0, param_matrix(conf, STAGE_CONF_NAMES, N), 0)
+  spec <- rep_len(conf$Spec_Conf, N)
+  Dx <- recalls <- rec <- matrix(0, N, 7)
+  conf_tests <- false_dx <- numeric(N)
+  missed <- matrix(0, N, 5)
+  for (i in 1:t) {
+    vec <- progress_step(vec, p, stay)
+    sym <- vec * sym_prob
+    Dx <- Dx + sym
+    vec <- vec - sym
+    held <- matrix(0, N, 7)
+    if (delay == 1) {
+      rec <- progress_step(rec, p, stay)
+      sym <- rec * sym_prob
+      Dx <- Dx + sym
+      rec <- rec - sym
+      w <- conf_workup(rec, sens, spec)
+      Dx <- Dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + rowSums(rec)
+      held <- w$back
+      rec <- matrix(0, N, 7)
+    }
+    if (i %% m == 0) {
+      pos <- (vec * attend) * pos_prob
+      recalls <- recalls + pos
+      if (delay == 0) {
+        w <- conf_workup(pos, sens, spec)
+        Dx <- Dx + w$dx
+        false_dx <- false_dx + w$false
+        missed <- missed + w$missed
+        conf_tests <- conf_tests + rowSums(pos)
+        vec <- vec - pos + w$back
+      } else {
+        rec <- pos
+        vec <- vec - pos
+      }
+    }
+    vec <- vec + held
+  }
+  colnames(Dx) <- colnames(vec) <- stage_list
+  conf_result(
+    list(dx = Dx, undiagnosed = vec),
+    recalls,
+    conf_tests,
+    false_dx,
+    missed,
+    rec
+  )
 }
 
 #' Vectorised "due-until-attend" detection model: N cohorts at once.
@@ -234,10 +442,28 @@ screen_cohort_mat <- function(Pr_Att, params, n, t, m) {
 #' @param m       Months from an attended scan to the next possible one.
 #' @param init    "due" (everyone due in month 1) or "gap" (everyone just
 #'                scanned at month 0).
+#' @param conf    Confirmatory-test parameters, `conf_params(params)` by
+#'                default; see `screen_cohort_mat()`. People who leave the
+#'                work-up undiagnosed (missed, or a cleared false positive) go
+#'                to slot 1 of the month of the confirmatory test, i.e. the
+#'                clock restarts there (spec Sec. 2.3); with `Conf_delay = 1`
+#'                the next scan is therefore `m + 1` months after the positive
+#'                one. At the defaults the original code path runs.
 #' @return List with `dx` and `undiagnosed` (N x 7 matrices, colnames
-#'   `stage_list`; `undiagnosed` is summed over clock slots) and `scans`
-#'   (length N, expected number of attended scans per cohort).
-screen_cohort_due_mat <- function(q, params, n, t, m, init = c("due", "gap")) {
+#'   `stage_list`; `undiagnosed` is summed over clock slots), `scans`
+#'   (length N, expected number of attended scans per cohort, Cirrhosis
+#'   attenders included) and the confirmatory-step counts `recalls`,
+#'   `fp_recalls`, `conf_tests`, `false_dx`, `missed_at_conf`, `in_recall` as
+#'   in `screen_cohort_mat()`.
+screen_cohort_due_mat <- function(
+  q,
+  params,
+  n,
+  t,
+  m,
+  init = c("due", "gap"),
+  conf = conf_params(params)
+) {
   init <- match.arg(init)
   N <- n_cohorts(params, q, n)
   p <- cbind(
@@ -250,7 +476,10 @@ screen_cohort_due_mat <- function(q, params, n, t, m, init = c("due", "gap")) {
   qv <- rep_len(q, N) # row-wise: multiplies each column of an N x 7 matrix
   slots <- replicate(m, matrix(0, N, 7), simplify = FALSE)
   slots[[if (init == "due") m else 1]] <- cbind(rep_len(n, N), matrix(0, N, 6))
-  Dx <- matrix(0, N, 7)
+  if (!conf_is_default(conf)) {
+    return(screen_cohort_due_conf_mat(slots, p, stay, sym_prob, US_probs, qv, conf, t))
+  }
+  Dx <- recalls <- matrix(0, N, 7)
   scans <- numeric(N)
   for (i in 1:t) {
     for (k in seq_len(m)) {
@@ -263,6 +492,7 @@ screen_cohort_due_mat <- function(q, params, n, t, m, init = c("due", "gap")) {
     att <- due * qv
     us <- att * US_probs
     Dx <- Dx + us
+    recalls <- recalls + us # defaults: every positive is diagnosed at once
     scans <- scans + rowSums(att)
     new <- replicate(m, matrix(0, N, 7), simplify = FALSE)
     new[[1]] <- att - us
@@ -274,7 +504,108 @@ screen_cohort_due_mat <- function(q, params, n, t, m, init = c("due", "gap")) {
   }
   vec <- Reduce(`+`, slots)
   colnames(Dx) <- colnames(vec) <- stage_list
-  list(dx = Dx, undiagnosed = vec, scans = scans)
+  conf_result(
+    list(dx = Dx, undiagnosed = vec, scans = scans),
+    recalls,
+    rowSums(recalls),
+    numeric(N),
+    matrix(0, N, 5),
+    matrix(0, N, 7)
+  )
+}
+
+#' Due-until-attend engine with a confirmatory-test step.
+#'
+#' The non-default path of `screen_cohort_due_mat()`; order of operations per
+#' month as in spec Sec. 2.1: progression and Sym_X on every slot and on
+#' Recall, the confirmatory test on Recall (`Conf_delay = 1`), then the due
+#' slot attends. People leaving work-up undiagnosed join `new[[1]]`.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param slots     List of `m` N x 7 matrices (the initial clock state).
+#' @param p         N x 6 progression probabilities.
+#' @param stay      `1 - p`.
+#' @param sym_prob  N x 7 symptomatic detection probabilities.
+#' @param US_probs  N x 7 matrix `cbind(0, Sens_0..D, 1)` (columns 2-6 used).
+#' @param qv        Length-N attendance probability while due.
+#' @param conf      List from `conf_params()` (not all defaults).
+#' @param t         Months.
+#' @return As `screen_cohort_due_mat()`.
+screen_cohort_due_conf_mat <- function(
+  slots,
+  p,
+  stay,
+  sym_prob,
+  US_probs,
+  qv,
+  conf,
+  t
+) {
+  m <- length(slots)
+  N <- nrow(slots[[1]])
+  delay <- unique(conf$Conf_delay)
+  pos_prob <- cbind(1 - rep_len(conf$Spec_US, N), US_probs[, 2:6, drop = FALSE], 0)
+  sens <- cbind(0, param_matrix(conf, STAGE_CONF_NAMES, N), 0)
+  spec <- rep_len(conf$Spec_Conf, N)
+  Dx <- recalls <- rec <- matrix(0, N, 7)
+  scans <- conf_tests <- false_dx <- numeric(N)
+  missed <- matrix(0, N, 5)
+  for (i in 1:t) {
+    for (k in seq_len(m)) {
+      vec <- progress_step(slots[[k]], p, stay)
+      sym <- vec * sym_prob
+      Dx <- Dx + sym
+      slots[[k]] <- vec - sym
+    }
+    back <- matrix(0, N, 7)
+    if (delay == 1) {
+      rec <- progress_step(rec, p, stay)
+      sym <- rec * sym_prob
+      Dx <- Dx + sym
+      rec <- rec - sym
+      w <- conf_workup(rec, sens, spec)
+      Dx <- Dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + rowSums(rec)
+      back <- w$back
+      rec <- matrix(0, N, 7)
+    }
+    due <- slots[[m]]
+    att <- due * qv
+    scans <- scans + rowSums(att)
+    pos <- att * pos_prob
+    recalls <- recalls + pos
+    if (delay == 0) {
+      w <- conf_workup(pos, sens, spec)
+      Dx <- Dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + rowSums(pos)
+      back <- back + (att - pos + w$back)
+    } else {
+      rec <- pos
+      back <- back + (att - pos)
+    }
+    new <- replicate(m, matrix(0, N, 7), simplify = FALSE)
+    new[[1]] <- back
+    for (k in seq_len(m - 1)) {
+      new[[k + 1]] <- slots[[k]]
+    }
+    new[[m]] <- new[[m]] + (due - att)
+    slots <- new
+  }
+  vec <- Reduce(`+`, slots)
+  colnames(Dx) <- colnames(vec) <- stage_list
+  conf_result(
+    list(dx = Dx, undiagnosed = vec, scans = scans),
+    recalls,
+    conf_tests,
+    false_dx,
+    missed,
+    rec
+  )
 }
 
 #' One monthly step of the progression model on an N x 7 state matrix.
@@ -381,14 +712,23 @@ due_class_params <- function(params) {
 #' @param adherence  "scheduled" or "due" (see above).
 #' @param init       "due" or "gap"; only used when `adherence = "due"`, see
 #'                   `screen_cohort_due_mat()`.
-#' @return N x 7 matrix (people diagnosed per stage), colnames `stage_list`.
+#' @param detail     If TRUE return a list instead of the matrix: `dx` plus the
+#'                   confirmatory-step counts of the engine (`recalls`,
+#'                   `fp_recalls`, `conf_tests`, `false_dx`, `missed_at_conf`,
+#'                   `in_recall`, and `scans` when `adherence = "due"`), each
+#'                   summed over the three groups in the order non- + partial +
+#'                   complete. The confirmatory parameters are read from
+#'                   `params` (defaults when absent).
+#' @return N x 7 matrix (people diagnosed per stage), colnames `stage_list`
+#'   (a list if `detail = TRUE`).
 screen_by_adherence_mat <- function(
   params,
   n,
   t,
   m,
   adherence = c("scheduled", "due"),
-  init = c("due", "gap")
+  init = c("due", "gap"),
+  detail = FALSE
 ) {
   adherence <- match.arg(adherence)
   init <- match.arg(init)
@@ -409,15 +749,35 @@ screen_by_adherence_mat <- function(
   stacked <- lapply(params, function(x) rep(rep_len(x, N), 3))
   if (adherence == "due") {
     q <- c(rep_len(due$q[[1]], N), rep_len(due$q[[2]], N), rep_len(due$q[[3]], N))
-    dx <- screen_cohort_due_mat(q, stacked, n_grp, t, m, init)$dx
+    res <- screen_cohort_due_mat(q, stacked, n_grp, t, m, init)
   } else {
     # Ref: Cumming 2024, Sec. 2.1 (attendance 0, p_Att and 1 per cohort)
     att <- c(rep(0, N), rep_len(params$p_Att, N), rep(1, N))
-    dx <- screen_cohort_mat(att, stacked, n_grp, t, m)$dx
+    res <- screen_cohort_mat(att, stacked, n_grp, t, m)
   }
   rows <- split(seq_len(3 * N), rep(1:3, each = N))
-  (dx[rows[[1]], , drop = FALSE] + dx[rows[[2]], , drop = FALSE]) +
-    dx[rows[[3]], , drop = FALSE]
+  if (!detail) {
+    return(sum_groups(res$dx, rows))
+  }
+  keep <- setdiff(names(res), "undiagnosed")
+  lapply(res[keep], sum_groups, rows = rows)
+}
+
+#' Add the three adherence groups of a stacked engine output (non- + partial +
+#' complete, in that order, left to right).
+#'
+#' Ref: none (helper for `screen_by_adherence_mat()`).
+#'
+#' @param x     N*3-row matrix or length-3N vector.
+#' @param rows  List of the three row-index vectors.
+#' @return N-row matrix or length-N vector.
+sum_groups <- function(x, rows) {
+  if (is.matrix(x)) {
+    (x[rows[[1]], , drop = FALSE] + x[rows[[2]], , drop = FALSE]) +
+      x[rows[[3]], , drop = FALSE]
+  } else {
+    (x[rows[[1]]] + x[rows[[2]]]) + x[rows[[3]]]
+  }
 }
 
 #' Combine detection across three adherence groups (non-, partial, complete).

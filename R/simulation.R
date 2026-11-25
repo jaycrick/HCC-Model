@@ -11,23 +11,71 @@
 # Like model_core.R, nothing here uses globals or sets a seed.
 # Ref: not in the publication; mirrors Cumming 2024, Sec. 2.1 and Fig. 1.
 
+#' Binomial work-up of people sent to the confirmatory test.
+#'
+#' Stochastic analogue of `conf_workup()` for one cohort (length-7 counts).
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param pos   Length-7 counts having the confirmatory test.
+#' @param sens  Length-7 `c(0, Sens_Conf_0..D, 0)`.
+#' @param spec  `Spec_Conf`.
+#' @return List: `dx` (length 7), `false`, `back` (length 7), `missed` (length 5).
+sim_workup <- function(pos, sens, spec) {
+  dx <- rbinom(7, pos, sens)
+  false <- rbinom(1, pos[1], 1 - spec)
+  back <- pos - dx
+  back[1] <- pos[1] - false
+  list(dx = dx, false = false, back = back, missed = back[2:6])
+}
+
+#' Detail list of a stochastic engine from its running counts.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param dx,recalls,rec  Length-7 counts.
+#' @param conf_tests,false_dx  Counts.
+#' @param missed  Length-5 counts (stages 0-D).
+#' @return Named list as returned by the engines with `detail = TRUE`.
+sim_detail <- function(dx, recalls, conf_tests, false_dx, missed, rec) {
+  list(
+    dx = setNames(dx, stage_list),
+    recalls = setNames(recalls, stage_list),
+    fp_recalls = recalls[1],
+    conf_tests = conf_tests,
+    false_dx = false_dx,
+    missed_at_conf = setNames(missed, stage_list[2:6]),
+    in_recall = setNames(rec, stage_list)
+  )
+}
+
 #' Stochastic analogue of screen_cohort().
 #'
 #' Ref: Cumming 2024, Fig. 1 (same monthly sequence as `screen_cohort()`;
-#' binomial draws instead of expected counts).
+#' binomial draws instead of expected counts). Confirmatory step:
+#' papers/stochastic/literature/confirmatory_test_spec.md (not in the
+#' publication). At the default confirmatory parameters no extra random numbers
+#' are drawn, so seeded results are unchanged.
 #'
 #' @inheritParams screen_cohort
+#' @param detail  If TRUE return a list: `dx` and the counts `recalls`,
+#'   `fp_recalls`, `conf_tests`, `false_dx`, `missed_at_conf`, `in_recall` (see
+#'   `screen_cohort_mat()`), as integers.
 #' @return Numeric vector of length 7 (named by `stage_list`): people
-#'   diagnosed per stage.
+#'   diagnosed per stage; a list if `detail = TRUE`.
 simulate_cohort <- function(
   Pr_Att,
   ...,
   n = 1000,
   t = 120,
   m = 6,
-  params = params_def
+  params = params_def,
+  detail = FALSE
 ) {
   params <- modify_params(params, list(...))
+  conf <- conf_params(params)
+  conf_on <- !conf_is_default(conf)
+  delay <- conf$Conf_delay
   tmat <- transition_matrix(
     annual_to_monthly(params$p_HCC),
     unlist(params[STAGE_P_NAMES])
@@ -38,9 +86,16 @@ simulate_cohort <- function(
   us_prob <- c(0, unlist(params[STAGE_SENS_NAMES]), 1)
   # Ref: Cumming 2024, Fig. 1 (attend ultrasound?)
   attend <- c(0, rep(Pr_Att, 5), 1)
+  if (conf_on) {
+    pos_prob <- c(1 - conf$Spec_US, us_prob[2:6], 0)
+    attend <- rep(Pr_Att, 7) # Cirrhosis people attend and can be recalled
+    sens <- c(0, unlist(conf[STAGE_CONF_NAMES]), 0)
+  }
 
   vec <- c(n, rep(0, 6)) # undiagnosed people per state
-  dx <- rep(0, 7)
+  dx <- recalls <- rec <- rep(0, 7)
+  conf_tests <- false_dx <- 0
+  missed <- rep(0, 5)
   for (i in 1:t) {
     # Ref: Cumming 2024, Fig. 1 (progress to next BCLC stage)
     move <- rbinom(6, vec[1:6], p_move) # all draws use start-of-month counts
@@ -49,15 +104,54 @@ simulate_cohort <- function(
     sym <- rbinom(7, vec, sym_prob)
     dx <- dx + sym
     vec <- vec - sym
+    held <- rep(0, 7)
+    if (conf_on && delay == 1) {
+      move <- rbinom(6, rec[1:6], p_move)
+      rec <- rec - c(move, 0) + c(0, move)
+      sym <- rbinom(7, rec, sym_prob)
+      dx <- dx + sym
+      rec <- rec - sym
+      w <- sim_workup(rec, sens, conf$Spec_Conf)
+      dx <- dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + sum(rec)
+      held <- w$back
+      rec <- rep(0, 7)
+    }
     if (i %% m == 0) {
       # Ref: Cumming 2024, Fig. 1 (attend ultrasound, then Sens_X)
       go <- rbinom(7, vec, attend)
-      us <- rbinom(7, go, us_prob)
-      dx <- dx + us
-      vec <- vec - us
+      if (!conf_on) {
+        us <- rbinom(7, go, us_prob)
+        dx <- dx + us
+        vec <- vec - us
+        recalls <- recalls + us
+      } else {
+        pos <- rbinom(7, go, pos_prob)
+        recalls <- recalls + pos
+        vec <- vec - pos
+        if (delay == 0) {
+          w <- sim_workup(pos, sens, conf$Spec_Conf)
+          dx <- dx + w$dx
+          false_dx <- false_dx + w$false
+          missed <- missed + w$missed
+          conf_tests <- conf_tests + sum(pos)
+          vec <- vec + w$back
+        } else {
+          rec <- pos
+        }
+      }
     }
+    vec <- vec + held
   }
-  setNames(dx, stage_list)
+  if (!detail) {
+    return(setNames(dx, stage_list))
+  }
+  if (!conf_on) {
+    conf_tests <- sum(recalls)
+  }
+  sim_detail(dx, recalls, conf_tests, false_dx, missed, rec)
 }
 
 #' Stochastic analogue of screen_cohort_due_mat() (one cohort).
@@ -68,13 +162,18 @@ simulate_cohort <- function(
 #' Sens_X). See that function for the clock and `init` semantics (`q` is per
 #' due month).
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S3 (not in the publication).
+#' Ref: plan 2026-11-24, Sec. 4 S3 (not in the publication). Confirmatory step:
+#' papers/stochastic/literature/confirmatory_test_spec.md (also not in the
+#' publication); no extra random numbers are drawn at the default confirmatory
+#' parameters.
 #'
 #' @inheritParams screen_cohort
 #' @param q     Monthly attendance probability while due (scalar).
 #' @param init  "due" or "gap".
+#' @param detail  If TRUE return a list: `dx`, `scans` (attended scans) and the
+#'   counts of `simulate_cohort()`.
 #' @return Numeric vector of length 7 (named by `stage_list`): people
-#'   diagnosed per stage.
+#'   diagnosed per stage; a list if `detail = TRUE`.
 simulate_cohort_due <- function(
   q,
   ...,
@@ -82,10 +181,14 @@ simulate_cohort_due <- function(
   t = 120,
   m = 6,
   params = params_def,
-  init = c("due", "gap")
+  init = c("due", "gap"),
+  detail = FALSE
 ) {
   init <- match.arg(init)
   params <- modify_params(params, list(...))
+  conf <- conf_params(params)
+  conf_on <- !conf_is_default(conf)
+  delay <- conf$Conf_delay
   tmat <- transition_matrix(
     annual_to_monthly(params$p_HCC),
     unlist(params[STAGE_P_NAMES])
@@ -93,9 +196,15 @@ simulate_cohort_due <- function(
   p_move <- tmat[cbind(1:6, 2:7)]
   sym_prob <- c(0, unlist(params[STAGE_SYM_NAMES]), 1)
   us_prob <- c(0, unlist(params[STAGE_SENS_NAMES]), 1)
+  if (conf_on) {
+    us_prob <- c(1 - conf$Spec_US, us_prob[2:6], 0)
+    sens <- c(0, unlist(conf[STAGE_CONF_NAMES]), 0)
+  }
   slots <- replicate(m, numeric(7), simplify = FALSE)
   slots[[if (init == "due") m else 1]] <- c(n, rep(0, 6))
-  dx <- rep(0, 7)
+  dx <- recalls <- rec <- rep(0, 7)
+  scans <- conf_tests <- false_dx <- 0
+  missed <- rep(0, 5)
   for (i in 1:t) {
     for (k in seq_len(m)) {
       vec <- slots[[k]]
@@ -105,19 +214,55 @@ simulate_cohort_due <- function(
       dx <- dx + sym
       slots[[k]] <- vec - sym
     }
+    back <- rep(0, 7)
+    if (conf_on && delay == 1) {
+      move <- rbinom(6, rec[1:6], p_move)
+      rec <- rec - c(move, 0) + c(0, move)
+      sym <- rbinom(7, rec, sym_prob)
+      dx <- dx + sym
+      rec <- rec - sym
+      w <- sim_workup(rec, sens, conf$Spec_Conf)
+      dx <- dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + sum(rec)
+      back <- w$back
+      rec <- rep(0, 7)
+    }
     due <- slots[[m]]
     att <- rbinom(7, due, q)
-    us <- rbinom(7, att, us_prob)
-    dx <- dx + us
+    scans <- scans + sum(att)
+    pos <- rbinom(7, att, us_prob)
+    recalls <- recalls + pos
+    if (!conf_on) {
+      dx <- dx + pos
+      back <- att - pos
+    } else if (delay == 0) {
+      w <- sim_workup(pos, sens, conf$Spec_Conf)
+      dx <- dx + w$dx
+      false_dx <- false_dx + w$false
+      missed <- missed + w$missed
+      conf_tests <- conf_tests + sum(pos)
+      back <- back + (att - pos + w$back)
+    } else {
+      rec <- pos
+      back <- back + (att - pos)
+    }
     new <- replicate(m, numeric(7), simplify = FALSE)
-    new[[1]] <- att - us
+    new[[1]] <- back
     for (k in seq_len(m - 1)) {
       new[[k + 1]] <- slots[[k]]
     }
     new[[m]] <- new[[m]] + (due - att)
     slots <- new
   }
-  setNames(dx, stage_list)
+  if (!detail) {
+    return(setNames(dx, stage_list))
+  }
+  if (!conf_on) {
+    conf_tests <- sum(recalls)
+  }
+  c(sim_detail(dx, recalls, conf_tests, false_dx, missed, rec), list(scans = scans))
 }
 
 #' Stochastic analogue of screen_by_adherence().
@@ -135,7 +280,12 @@ simulate_cohort_due <- function(
 #' `init` is only used in that mode.
 #'
 #' @inheritParams screen_by_adherence
-#' @return Numeric vector of length 7: people diagnosed per stage.
+#' @param detail  If TRUE return a list with `dx` and the confirmatory-step
+#'   counts of `simulate_cohort()` summed over the three groups (and `scans`
+#'   when `adherence = "due"`). The confirmatory parameters are read from
+#'   `params` (defaults when absent).
+#' @return Numeric vector of length 7: people diagnosed per stage; a list if
+#'   `detail = TRUE`.
 simulate_by_adherence <- function(
   ...,
   n = 1000,
@@ -143,7 +293,8 @@ simulate_by_adherence <- function(
   m = 6,
   params = params_def,
   adherence = c("scheduled", "due"),
-  init = c("due", "gap")
+  init = c("due", "gap"),
+  detail = FALSE
 ) {
   adherence <- match.arg(adherence)
   init <- match.arg(init)
@@ -159,18 +310,36 @@ simulate_by_adherence <- function(
   # Ref: Cumming 2024, Sec. 2.1 (attendance 0, p_Att, 1 per cohort)
   if (adherence == "due") {
     q <- unlist(due$q)
-    return(rowSums(mapply(
+    runs <- mapply(
       function(ng, a) {
-        simulate_cohort_due(a, n = ng, t = t, m = m, params = params, init = init)
+        simulate_cohort_due(
+          a,
+          n = ng,
+          t = t,
+          m = m,
+          params = params,
+          init = init,
+          detail = detail
+        )
       },
       n_group,
-      q
-    )))
+      q,
+      SIMPLIFY = FALSE
+    )
+  } else {
+    att <- c(0, params$p_Att, 1)
+    runs <- mapply(
+      function(ng, a) {
+        simulate_cohort(a, n = ng, t = t, m = m, params = params, detail = detail)
+      },
+      n_group,
+      att,
+      SIMPLIFY = FALSE
+    )
   }
-  att <- c(0, params$p_Att, 1)
-  rowSums(mapply(
-    function(ng, a) simulate_cohort(a, n = ng, t = t, m = m, params = params),
-    n_group,
-    att
-  ))
+  if (!detail) {
+    return(rowSums(do.call(cbind, runs)))
+  }
+  nms <- names(runs[[1]])
+  setNames(lapply(nms, function(k) Reduce(`+`, lapply(runs, `[[`, k))), nms)
 }
