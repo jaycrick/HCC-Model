@@ -317,6 +317,18 @@ new_rows <- data.frame(
 i_old <- match(c("p_NA", "p_CA", "p_Att"), p1$PARAMETER)
 stopifnot(!anyNA(i_old), identical(i_old, min(i_old):max(i_old)))
 p2 <- rbind(p1[seq_len(min(i_old) - 1), ], new_rows, p1[-seq_len(max(i_old)), ])
+# Confirmatory-test parameters (spec: papers/stochastic/literature/
+# confirmatory_test_spec.md; values: literature/recommendations.md, "Proposed
+# parameter values"). Fixed inputs, not fitted here. Sens_Conf_X stay 1 in the
+# base case until the Sens_X recalibration (spec Sec. 5).
+conf_rows <- data.frame(
+  PARAMETER = c("Spec_US", paste0("Sens_Conf_", STAGE_IDS), "Spec_Conf", "Conf_delay"),
+  POINT = c("0.95", rep("1", 5), "0.98", "1"),
+  LOWER = c("0.88", rep("1", 5), "0.92", "0"),
+  UPPER = c("0.98", rep("1", 5), "1", "1"),
+  stringsAsFactors = FALSE
+)
+p2 <- rbind(p2, conf_rows)
 csv_field <- function(x) {
   if (grepl("[\",\n]", x)) paste0("\"", gsub("\"", "\"\"", x), "\"") else x
 }
@@ -372,9 +384,80 @@ new_src <- data.frame(
   stringsAsFactors = FALSE
 )
 new_src <- new_src[match(ADH_PAR_NAMES, new_src$PARAMETER), ]
+rec_ref <- paste0(
+  "papers/stochastic/literature/recommendations.md, ",
+  "\"Proposed parameter values\""
+)
+sens_conf_note <- paste0(
+  "Confirmatory CT/MRI sensitivity; base case 1 until the Sens_X recalibration ",
+  "(spec Sec. 5, identifiability); scenario value %s, range %s; ",
+  "LOWER/UPPER = 1 in the base case"
+)
+conf_src <- data.frame(
+  PARAMETER = conf_rows$PARAMETER,
+  SOURCE = c(
+    paste0(
+      "Literature, ",
+      rec_ref,
+      " (target_ids HUI24-specinf, YOO20-usSpecScan, ",
+      "YOO20-usSpec, EAS25-usSpec, TZA18-specProsp, UYE19-spec, MAR18-fp)"
+    ),
+    paste0(
+      "Scenario only, ",
+      rec_ref,
+      " (target_ids ROB18-ct12Sens, ROB18-ecmri12Sens, ",
+      "ROB18-gdLt2Sens, EAS25-multi)"
+    ),
+    paste0(
+      "Scenario only, ",
+      rec_ref,
+      " (target_ids ROB18-ctGt2Sens, ",
+      "ROB18-ecmriGt2Sens)"
+    ),
+    paste0(
+      "Scenario only (no direct source; extrapolated from ROB18-ctGt2Sens, ",
+      "ROB18-ecmriGt2Sens), ",
+      rec_ref
+    ),
+    paste0("Scenario only (no source, as Sens_Conf_B), ", rec_ref),
+    paste0("Scenario only (no source, as Sens_Conf_B), ", rec_ref),
+    paste0(
+      "Literature, ",
+      rec_ref,
+      " (target_ids EAS25-lr5, ROB18-ctSpec, ROB18-mriSpec, ",
+      "ROB18-ct12Spec, ROB18-ctLt2Spec, GOO17-dmrispec, HUI24-noID)"
+    ),
+    paste0(
+      "Literature: Huang 2018 median 1.6 months from positive surveillance to ",
+      "diagnosis (target_id HUA18-diagInt); single Australian centre. ",
+      "0 = sensitivity scenario. ",
+      rec_ref
+    )
+  ),
+  TABLE_REF = c(
+    paste(
+      "Specificity of one attended ultrasound for HCC; default 1 if absent;",
+      "range 0.88-0.98"
+    ),
+    sprintf(sens_conf_note, "0.65", "0.58-0.76"),
+    sprintf(sens_conf_note, "0.79", "0.70-0.88"),
+    sprintf(sens_conf_note, "0.90", "0.80-1.0"),
+    sprintf(sens_conf_note, "0.95", "0.85-1.0"),
+    sprintf(sens_conf_note, "0.95", "0.85-1.0"),
+    paste(
+      "Specificity of the confirmatory test (false diagnosis = 1 - Spec_Conf);",
+      "range 0.92-1.0"
+    ),
+    "Months (0 or 1) from positive ultrasound to confirmatory test; not fitted"
+  ),
+  stringsAsFactors = FALSE
+)
+new_src <- rbind(new_src, conf_src)
 j_old <- match(c("p_NA", "p_CA", "p_Att"), src1$PARAMETER)
 stopifnot(!anyNA(j_old), identical(j_old, min(j_old):max(j_old)))
-src2 <- rbind(src1[seq_len(min(j_old) - 1), ], new_src, src1[-seq_len(max(j_old)), ])
+adh_src <- new_src[new_src$PARAMETER %in% ADH_PAR_NAMES, ]
+src2 <- rbind(src1[seq_len(min(j_old) - 1), ], adh_src, src1[-seq_len(max(j_old)), ])
+src2 <- rbind(src2, new_src[!new_src$PARAMETER %in% ADH_PAR_NAMES, ])
 write_csv_bom(src2, paper_path("data", "Parameters_sources.csv"), bom = FALSE)
 chk <- unlist(load_params(paper_path("data", "Parameters.csv"))[ADH_PAR_NAMES])
 stopifnot(all(chk >= 0), abs(sum(chk[ADH_PI_NAMES]) - 1) < 1e-8)

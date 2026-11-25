@@ -173,6 +173,55 @@ adherence models cannot be mixed. Scripts pass `adherence = "due"` explicitly.
 The values are therefore not comparable between papers: `Att_*` are monthly
 rates while due, not probabilities per scheduled scan.
 
+## Confirmatory test after a positive ultrasound
+
+In paper 1 a positive surveillance ultrasound (US) is a diagnosis, and the
+specificity of the US is 1. Paper 2 adds a work-up step: a positive US sends the
+person to confirmatory imaging (CT or MRI) in the same month or the next. This
+makes false-positive recalls (a cost and harm driver) and cancers missed at
+work-up representable. The design is in
+[`literature/confirmatory_test_spec.md`](literature/confirmatory_test_spec.md);
+the evidence for the values is in [`literature/`](literature/README.md), see
+`recommendations.md` ("Proposed parameter values"). It is not in the publication.
+
+All parameters are optional in the model code (absent names take the default,
+`conf_params()` in `R/model_core.R`), so paper 1 is unaffected. At the defaults
+the original code path runs and results are bit-identical.
+
+| Name | Default | Paper 2 base | Meaning |
+|------|---------|--------------|---------|
+| `Spec_US` | 1 | 0.95 (0.88-0.98) | P(US negative) per attended US in a person without HCC |
+| `Sens_Conf_0` .. `Sens_Conf_D` | 1 | 1 | P(confirmatory test diagnoses HCC), by true stage |
+| `Spec_Conf` | 1 | 0.98 (0.92-1) | P(confirmatory test clears a person without HCC) |
+| `Conf_delay` | 0 | 1 (0 or 1) | Months from positive US to the confirmatory test (Huang 2018: median 1.6 months) |
+
+`Sens_Conf_X` stay 1 in the base case: the calibrated `Sens_X` are
+end-to-end (US and work-up) sensitivities, so lowering `Sens_Conf_X` would
+count work-up misses twice until `Sens_X` is recalibrated (spec Sec. 5). The
+scenario values (0.65, 0.79, 0.90, 0.95, 0.95) are for sensitivity analysis only.
+`Conf_delay = 1` is the paper 2 base case (author decision, 2026-11-25; Huang
+2018 median 1.6 months to confirmation); `Conf_delay = 0` is the sensitivity
+scenario. Caveat: the calibrated `Sens_X` were fitted without a delay, so they
+should be revisited at the planned recalibration. The likelihood and the adherence fit do not call the
+cohort engines and are unaffected.
+
+How it works: positives go to a Recall compartment (`Conf_delay = 1`; people
+there still progress and can present symptomatically) or are tested at once
+(`Conf_delay = 0`). At the test, HCC of stage X is diagnosed with `Sens_Conf_X`
+(else missed, and back to surveillance); a person without HCC is falsely
+diagnosed with `1 - Spec_Conf` (recorded only in `false_dx`, never in `dx`) or
+cleared. Mortality never enters Recall. In the "due" engine people leaving
+work-up undiagnosed restart the scan clock at the month of the test.
+
+New outputs, as extra list elements of `screen_cohort_mat()`,
+`screen_cohort_due_mat()` (and `screen_by_adherence_mat(detail = TRUE)`):
+`recalls` (by true state), `fp_recalls`, `conf_tests`, `false_dx`,
+`missed_at_conf` (stages 0-D) and `in_recall`. People are conserved:
+`sum(dx) + sum(undiagnosed) + sum(in_recall) + sum(false_dx) = n`. The
+stochastic engines return the same counts with `detail = TRUE` (default
+`FALSE`: the length-7 vector, with no extra random draws at the defaults).
+Tests: `tests/testthat/test-confirm.R`.
+
 ### Data provenance
 
 The model is fitted to unpublished tertiary-hospital attendance data. The raw
