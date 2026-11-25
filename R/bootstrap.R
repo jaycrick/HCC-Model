@@ -58,6 +58,11 @@ calibration_data <- local({
   stage <- data.frame(
     stage = STAGE_IDS,
     n = c(12, 101, 139, 138, 210),
+    # m_D = 4 is not Giannini's value (Giannini reports 6 months for BCLC D).
+    # Provenance (author decision 2026-11-25): end-stage median survival of
+    # "3-4 months" in EASL 2018 (paper ref 3), EASL-EORTC 2012 and Lubel
+    # 2021; the upper end, 4, is used with Giannini's n_D = 210. See
+    # papers/stochastic/literature/calibration_audit.md, H1.
     med = c(38, 25, 10, 7, 4)
   )
   # Ref: Supplement p. 3, footnote 2 (even n: use n - 1 observations)
