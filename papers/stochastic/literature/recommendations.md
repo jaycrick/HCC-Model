@@ -173,3 +173,15 @@ Notes for S6: (1) `Sens_Conf_X = 1` in the base follows spec section 5. The iden
 - Conf_delay: 1 month is the paper 2 base case (Huang 2018, `HUA18-diagInt`); 0 is the sensitivity scenario.
 - Lee citation relabelled to Lee 2019 in `Parameters_sources.csv`.
 - H2 (Hong 52/158): the author believes the mix was deliberate; to be documented (see `author_notes_2026-11-25.md`, section 3).
+
+## Update, 2026-11-26 (Lee 2019 supplement; D'Amico 2006)
+
+- **R2 (L_X).** Treatment-specific survival is now available (Lee S4/S5; `LEE19S-*`; card `evidence/lee_2019.md`, supplement section).
+  - Treated-minus-best-supportive-care gains for stage A are about 1.4, 3.0 and 4.6 y at 5, 10 and 20 y horizons (inferred). L_A = 3.6 corresponds to a horizon of about 10-15 y.
+  - Stage 0 has no usable untreated arm (BSC n = 10).
+  - The stage 0 lifetime treated mean is about 12.2 y (inferred), close to L_0 = 12.5. That points to a definitional difference for L_0 (treated life expectancy, not a gain); this is unconfirmed.
+  - Recommendation unchanged: define L_X explicitly (horizon, comparator, competing mortality) and re-derive all stages from S4 with one rule. Use the stage A BSC arm, or Giannini, as the stage 0 comparator, and state the confounding by indication.
+- **R7 (competing mortality).** The primary source D'Amico 2006 is now read (`DAM06-*`).
+  - Compensated-stage annual mortality is 1% (no varices) and 3.4% (varices).
+  - The 4-5% per year figures in the derived models pool compensated and decompensated patients.
+  - This supports a central value near 2% per year, range about 1-3.4%, for compensated post-SVR cirrhosis (inferred; still pre-DAA data).

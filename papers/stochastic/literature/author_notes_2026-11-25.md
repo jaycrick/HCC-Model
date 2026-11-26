@@ -118,3 +118,37 @@ So the plausible range is about 0.25-0.28, against 0.21 now.
 **Caveats.**
 - This holds p0 and Sens_A fixed. A proper fit would generalise `likelihood_matrix()` to a mixture of intervals and refit all 8 parameters (recommendation R4).
 - Khalili's Table 1 and Fig 1 disagree (59 vs 47 patients under 7 months).
+
+## 5. Update, 2026-11-26: Lee 2019 supplement and D'Amico 2006
+
+**Lee supplement S1-S7 is now in the folder.**
+- S4 (cohort A, 1-6 y) and S5 (cohort B, to 4 y) give overall survival by BCLC stage × initial treatment, including best supportive care (BSC). S4 was checked against the PDF image.
+- This corrects section 1: the treatment-specific tables exist. Option 1 there is now possible.
+
+Re-derivation from S4 (inferred; own arithmetic). The treated curve is all patients minus BSC, weighted by n:
+
+| Stage | BSC n | 5-y RMST gain, treated − BSC | 10-y gain vs Giannini untreated | Lifetime treated mean | Model L_X |
+|---|---|---|---|---|---|
+| 0 | 10 | not estimable | 3.3 | 12.2 | 12.5 |
+| A | 123 | 1.4 | 3.1 | 8.8 | 3.6 |
+| B | 72 | 1.3 | 2.7 | 4.7 | 1.7 |
+| C | 367 | 0.9 | 1.6 | 2.9 | 0.25 |
+| D | 110 | 1.4 | 2.2 | 3.1 | 0 |
+
+What this suggests (all inferred, to check against your original working):
+- **L_0 = 12.5 may be the treated life expectancy for stage 0, not a gain.** The extrapolated lifetime mean of treated stage 0 patients is 12.2 y: a constant hazard from the year 3-5 slope, undiscounted, with no separate competing mortality.
+- L_A = 3.6 is consistent with a treated-minus-BSC gain over a horizon of about 10-15 y. L_B = 1.7 sits between the 5-y and 10-y gains.
+- L_C = 0.25 is below every reading. Possibly it was taken from a different comparison or from the main-text Table 2.
+- No single rule reproduces all four values. Re-derive all stages with one stated definition.
+- Caveats:
+  - BSC patients are selected, so gains are overstated (confounding by indication).
+  - The stage 0 BSC arm is 10 patients.
+  - The stage D treated arm includes 7 transplants.
+  - The subtraction ignores censoring differences.
+  - Script: `scratchpad/lee_s4.R` (not committed).
+
+**D'Amico 2006 (new card `evidence/damico_2006.md`)** is the primary source behind the 4-5% per year competing-death targets in Worthington, Nguyen and Hui price.
+- Stage-specific annual mortality: 1% for compensated without varices, 3.4% with varices, 20% with ascites, 57% within a year after bleeding.
+- HCC about 3% per year; compensated median survival more than 12 y.
+- For a compensated post-SVR cohort this supports background mortality of about 1-3.4% per year (central about 2%), lower than the derived models' 4-5% (inferred).
+- It also weakens the "reverse check" argument in section 2: at about 2% per year, a long treated life expectancy is less implausible than it looked at 4-5%.
