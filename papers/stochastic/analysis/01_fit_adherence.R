@@ -329,6 +329,30 @@ conf_rows <- data.frame(
   stringsAsFactors = FALSE
 )
 p2 <- rbind(p2, conf_rows)
+# Calibrated rows: paper 2 has its own calibration (Hong 52/156, reproducible
+# bootstrap; see README "Calibration"). tools/refit_calibration.R --paper
+# stochastic writes them into this paper's Parameters.csv; keep them here
+# instead of paper 1's values. Run the refit before this script on a fresh
+# checkout without that file.
+cal_rows_p2 <- c(STAGE_P_NAMES, "Sens_0", "Sens_A", "Sym_A", "Sym_B")
+cal_note <- paste0(
+  "; paper 2 refit: Hong 2018 52 of 156 staged non-participants (paper 1: ",
+  "158; audit H2), resamples from tools/make_calibration_resamples.R ",
+  "(seed 20261201), fits from tools/refit_calibration.R --paper stochastic"
+)
+p2_path <- paper_path("data", "Parameters.csv")
+if (file.exists(p2_path)) {
+  old2 <- read.csv(p2_path, colClasses = "character", fileEncoding = "UTF-8-BOM")
+  i_cal <- match(cal_rows_p2, p2$PARAMETER)
+  j_cal <- match(cal_rows_p2, old2$PARAMETER)
+  stopifnot(!anyNA(i_cal), !anyNA(j_cal))
+  p2[i_cal, c("POINT", "LOWER", "UPPER")] <- old2[j_cal, c("POINT", "LOWER", "UPPER")]
+} else {
+  warning(
+    "no paper-2 Parameters.csv: calibrated rows copied from paper 1; ",
+    "run tools/refit_calibration.R --paper stochastic"
+  )
+}
 csv_field <- function(x) {
   if (grepl("[\",\n]", x)) paste0("\"", gsub("\"", "\"\"", x), "\"") else x
 }
@@ -458,6 +482,9 @@ stopifnot(!anyNA(j_old), identical(j_old, min(j_old):max(j_old)))
 adh_src <- new_src[new_src$PARAMETER %in% ADH_PAR_NAMES, ]
 src2 <- rbind(src1[seq_len(min(j_old) - 1), ], adh_src, src1[-seq_len(max(j_old)), ])
 src2 <- rbind(src2, new_src[!new_src$PARAMETER %in% ADH_PAR_NAMES, ])
+k_cal <- match(cal_rows_p2, src2$PARAMETER)
+stopifnot(!anyNA(k_cal))
+src2$SOURCE[k_cal] <- paste0(src2$SOURCE[k_cal], cal_note)
 write_csv_bom(src2, paper_path("data", "Parameters_sources.csv"), bom = FALSE)
 chk <- unlist(load_params(paper_path("data", "Parameters.csv"))[ADH_PAR_NAMES])
 stopifnot(all(chk >= 0), abs(sum(chk[ADH_PI_NAMES]) - 1) < 1e-8)

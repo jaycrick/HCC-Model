@@ -1,5 +1,43 @@
 # Changes
 
+## Unreleased: paper 2 calibration (Hong 52/156, reproducible bootstrap)
+
+No change to paper 1: its calibration data, resamples, fits, CSVs and every
+test fixture are unchanged.
+
+- `calibration_data` is now per paper (`calibration_data_for()`, read from
+  `options(hcc.paper)` when `R/bootstrap.R` is sourced). Only the Hong 2018
+  denominator differs (`CALIBRATION_N_SYM`): paper 1 keeps the published 158,
+  paper 2 uses 156. Audit H2 is resolved: all of Hong's counts reconcile if
+  2 non-participants and 2 people of unknown surveillance status have no
+  stage, so the text's 127 is not a typo and the 2 unstaged non-participants
+  are missing data, not "not early".
+- Reproducible bootstrap resamples (paper 2 on): `resample_calibration_inputs()`
+  implements paper 1's HPC recipe (verified: with seed 314 and the logged
+  probabilities it reproduces HPC resamples 1-3 exactly), with seed, generating
+  parameters, data and RNG kind recorded in the output. `r_hypogeom()` draws
+  with base R only (same stream as `hypogeom::rhypogeom()`).
+  `tools/make_calibration_resamples.R --paper stochastic` writes
+  `papers/stochastic/data-derived/calibration_resamples.rds` (seed 20261201,
+  generated from the paper 2 point MLE); two runs are byte-identical.
+- `tools/refit_calibration.R --paper <id>`: refits any paper's resamples. For
+  papers without HPC estimates, the point MLE replaces the HPC estimate as a
+  start; `Parameters_25.csv` is written only if the paper has one. Paper 2's
+  `resampled_pars.rds`, `bootstrap_fit_diagnostics.rds` and the calibrated
+  rows of `data/Parameters.csv` come from this refit.
+  - Result (10,000 resamples, 9.4 min on 10 cores): point estimates equal
+    paper 1's except Sym_A 0.010157 -> 0.010325 (Sym_B 0.08125 -> 0.08260).
+    Sym_A CI 0.00688-0.01623 (paper 1: 0.00672-0.01594). The other CIs move
+    only through the new draws (largest: p_0 upper 0.482 -> 0.462). 402
+    fallbacks, 17 non-converged, Sens_0 at the bound in 346 resamples (paper 1
+    refit: 506, 17, 418). The 200-resample multi-start audit found no better
+    optimum (max gap 3.8e-10).
+- Paper 1 README: the original recipe reproduces the first three HPC
+  resamples, not five.
+- Tests (`test-likelihood.R`): per-paper `n_sym`, `r_hypogeom()` against
+  `hypogeom::rhypogeom()`, paper 1 recipe against HPC resamples 1-3 (and RNG
+  state restored), paper 2 resamples regenerated from their recorded recipe.
+
 ## Unreleased: due-until-attend adherence model (paper 2)
 
 No change to paper 1: every default (`adherence = "scheduled"`, `init = "due"`)

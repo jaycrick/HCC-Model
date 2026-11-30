@@ -6,10 +6,19 @@
 # then regenerates the calibrated rows of the parameter CSVs.
 #
 # Usage (from the project root):
-#   Rscript tools/refit_calibration.R [--n <int>] [--cores <int>]
+#   Rscript tools/refit_calibration.R [--paper <id>] [--n <int>] [--cores <int>]
 #                                     [--config a|b|c|d]
 #                                     [--audit <int>] [--dry-run] [--out <dir>]
 #
+#   --paper    paper id (default 2024-cancers). Paper 1 refits the 2024 HPC
+#              resamples (list_of_resampled_milton_output.rds) and starts from
+#              the HPC estimates. Later papers refit their own
+#              calibration_resamples.rds in data-derived, written by
+#              tools/make_calibration_resamples.R; they have no HPC
+#              estimates, so the point MLE takes the HPC estimate's place in
+#              every config (config d: polish only from the point MLE, with a
+#              fallback of NM + polish from the point MLE and NM_START), and
+#              Parameters_25.csv is written only if the paper has one.
 #   --n        refit only the first n resamples (default: all 10 000)
 #   --cores    forked workers (default: detectCores() - 1; always 1 on
 #              Windows, which cannot fork); results do not depend on it
@@ -47,6 +56,14 @@
 # Values are written with 8 significant digits; every other line, the BOM and
 # the line endings are kept byte for byte.
 
+# The paper must be set before R/bootstrap.R is sourced: calibration_data
+# (and so the likelihood's default n_sym) depends on it.
+local({
+  a <- commandArgs(trailingOnly = TRUE)
+  i <- match("--paper", a)
+  options(hcc.paper = if (is.na(i)) "2024-cancers" else a[[i + 1]])
+})
+
 suppressPackageStartupMessages({
   library(hypogeom)
   library(DescTools)
@@ -55,6 +72,10 @@ source(here::here("R", "setup.R"))
 source(here::here("R", "model_core.R"))
 source(here::here("R", "bootstrap.R"))
 source(here::here("R", "plot_theme.R"))
+
+PAPER <- getOption("hcc.paper")
+HAS_HPC <- PAPER == "2024-cancers"
+stopifnot(calibration_data$dx[["n_sym"]] == CALIBRATION_N_SYM[[PAPER]])
 
 # ----- Command line -----------------------------------------------------------
 
@@ -66,6 +87,7 @@ parse_args <- function(args) {
   list(
     n = as.integer(get("--n", NA)),
     cores = fork_cores(get("--cores", max(1L, parallel::detectCores() - 1L))),
+    paper = get("--paper", "2024-cancers"),
     config = get("--config", "d"),
     audit = as.integer(get("--audit", 200L)),
     dry_run = "--dry-run" %in% args,
@@ -77,7 +99,20 @@ parse_args <- function(args) {
 
 clip_box <- function(par) pmin(pmax(par, FIT_LB), FIT_UB)
 
+# Without HPC estimates (hpc = NULL, papers after paper 1), the point MLE takes
+# the place of the HPC estimate, and NM_START the place of the point MLE in
+# config b, so every config still has two distinct starts where it had them.
 make_starts_fn <- function(config, point_par, hpc) {
+  if (is.null(hpc)) {
+    return(switch(
+      config,
+      a = function(b) list(NM_START, point_par),
+      b = function(b) list(point_par, NM_START),
+      c = function(b) list(NM_START, list(par = point_par, nm = FALSE)),
+      d = function(b) list(list(par = point_par, nm = FALSE)),
+      stop("--config must be a, b, c or d")
+    ))
+  }
   hpc_b <- function(b) clip_box(unlist(hpc[b, NLL_PAR_NAMES]))
   switch(
     config,
@@ -103,6 +138,9 @@ make_fallback_fn <- function(config, point_par, hpc) {
 
 # NLL of the old HPC estimates under the NEW likelihood, per resample.
 old_hpc_nll <- function(inputs, hpc, cores) {
+  if (is.null(hpc)) {
+    return(rep(NA_real_, length(inputs)))
+  }
   vals <- parallel::mclapply(
     seq_along(inputs),
     function(b) {
@@ -262,8 +300,9 @@ run_audit <- function(inputs, hpc, point_par, res, a) {
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
   a <- parse_args(args)
   t0 <- Sys.time()
-  inputs <- readRDS(paper_path("data-derived", "list_of_resampled_milton_output.rds"))
-  hpc <- bootstrap_estimates()
+  inputs <- readRDS(calibration_resamples_path())
+  hpc <- if (HAS_HPC) bootstrap_estimates()
+  message("Paper ", PAPER, ", n_sym = ", calibration_data$dx[["n_sym"]])
   n <- if (is.na(a$n)) length(inputs) else a$n
   inputs <- inputs[seq_len(n)]
 
@@ -324,11 +363,13 @@ write_outputs <- function(a, point, pars, diag, audit = NULL) {
     file.path(dt, "Parameters.csv"),
     main_path
   )
-  write_lines_keep(
-    replace_rows(path_25, rows_25(point$par)),
-    file.path(dt, "Parameters_25.csv"),
-    path_25
-  )
+  if (file.exists(path_25)) {
+    write_lines_keep(
+      replace_rows(path_25, rows_25(point$par)),
+      file.path(dt, "Parameters_25.csv"),
+      path_25
+    )
+  }
   message("Outputs written to ", dd, " and ", dt)
 }
 

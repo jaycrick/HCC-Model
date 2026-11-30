@@ -23,7 +23,7 @@ Ranking is by expected benefit per unit cost, with cheap blocking items first. I
 
 ### 1. R1. Resolve data-entry issues before any refit
 
-- **What.** (a) m_D: ask the original author whether 4 was chosen on purpose; Giannini reports 6 (`GIA15-mD`; best supportive care `GIA15-sBSC-D` 6, tamoxifen `GIA15-sTAM-D` 5). (b) Hong: the code uses 52 of 158, a mix of the text numerator (127 - 75 = 52) and the Box 1 denominator; consistent pairs are 52/156 (text) or 54/158 (Box 1) (`HON18-AB-ns52`, `HON18-nosurv`, `HON18-nsstaged`, `HON18-AB-box`, `HON18-AB-tot`, `HON18-AB-s`). Check with the author or Hong's data which is right. (c) Relabel Lee 2017 as Lee 2019 in `Parameters_sources.csv` (ref 17). (d) Fill the LOWER/UPPER TODOs (p_HCC, L_X, Sens_B-D, Sym_0, Sym_C, Sym_D; audit G-12).
+- **What.** (a) m_D: ask the original author whether 4 was chosen on purpose; Giannini reports 6 (`GIA15-mD`; best supportive care `GIA15-sBSC-D` 6, tamoxifen `GIA15-sTAM-D` 5). (b) Hong: the code uses 52 of 158, a mix of the text numerator (127 - 75 = 52) and the Box 1 denominator; consistent pairs are 52/156 (text) or 54/158 (Box 1) (`HON18-AB-ns52`, `HON18-nosurv`, `HON18-nsstaged`, `HON18-AB-box`, `HON18-AB-tot`, `HON18-AB-s`). Check with the author or Hong's data which is right. (Resolved 2026-12-01: 52/156 in paper 2, see audit H2.) (c) Relabel Lee 2017 as Lee 2019 in `Parameters_sources.csv` (ref 17). (d) Fill the LOWER/UPPER TODOs (p_HCC, L_X, Sens_B-D, Sym_0, Sym_C, Sym_D; audit G-12).
 - **Why.** Audit rows p_D, Sym_A, L_0; H1, H2; G-12, G-13.
 - **Expected benefit.** Removes avoidable inconsistency in the published provenance. Outcome effect is small: 52/156 gives +0.08 life-years and 54/158 gives +0.24 (Sym_A +1.7% or +5.0%; the other seven parameters do not move); m_D = 6 gives -0.23 life-years but changes p_C (0.352 to 0.820), p_D (0.161 to 0.112), p_B (0.343 to 0.362), p_A (0.055 to 0.059).
 - **Cost.** Low. One author query, CSV label and bounds edits, and one refit script already exists in the scratchpad.
@@ -155,7 +155,7 @@ Notes for S6: (1) `Sens_Conf_X = 1` in the base follows spec section 5. The iden
 ## Open questions for the author
 
 1. m_D: was 4 months chosen deliberately instead of Giannini's 6 (`GIA15-mD`) to keep stage medians additive in the likelihood (m_C = 7 is the time in C plus D)? If yes, where is it documented? Is p_C = 0.82 under m_D = 6 acceptable to report?
-2. Hong 2018: which counts are correct, 52/156 (text) or 54/158 (Box 1) (`HON18-AB-ns52`, `HON18-nosurv`, `HON18-AB-tot`, `HON18-AB-box`)? Is 52/158 deliberate (published MLE reproduction)? (Updated with addendum evidence: Nguyen's appendix inputs equal 52/156 and 75/110, `NGU23A-sq0A`..`-sqD`, `NGU23A-us0A`..; a second reading of the same paper that favours the text basis.)
+2. (Resolved 2026-12-01: both are right once 2 non-participants and 2 of unknown status are counted as unstaged; paper 2 uses 52/156, paper 1 keeps 158; see audit H2.) Hong 2018: which counts are correct, 52/156 (text) or 54/158 (Box 1) (`HON18-AB-ns52`, `HON18-nosurv`, `HON18-AB-tot`, `HON18-AB-box`)? Is 52/158 deliberate (published MLE reproduction)? (Updated with addendum evidence: Nguyen's appendix inputs equal 52/156 and 75/110, `NGU23A-sq0A`..`-sqD`, `NGU23A-us0A`..; a second reading of the same paper that favours the text basis.)
 3. L_X: how were 12.5, 3.6, 1.7, 0.25 derived from Lee 2019 (RMST to 6 y is 5.14 to 1.7 y, `LEE19-RM0`..`LEE19-RMC`)? Horizon, treated-minus-untreated definition, and was competing mortality included? (Updated with addendum evidence: a bracketing reconstruction gives L_0 about 3-5 y and L_A about 3-5 y (R2), so L_0 = 12.5 looks 3-4 times too high; is there a different definition, such as undiscounted life expectancy of a younger cohort, that explains it?)
 4. Is a Bayesian refit acceptable for paper 2, given that it replaces the published MLE and bootstrap from paper 1 (R3)? Is the G9 refit date (2026-11-20) the baseline to keep?
 5. Does the model cohort scan at 6-month intervals when attending, or should the Khalili interval mix (up to 12 months) be taken as the realistic surveillance interval for the likelihood (R4)?
@@ -173,6 +173,7 @@ Notes for S6: (1) `Sens_Conf_X = 1` in the base follows spec section 5. The iden
 - Conf_delay: 1 month is the paper 2 base case (Huang 2018, `HUA18-diagInt`); 0 is the sensitivity scenario.
 - Lee citation relabelled to Lee 2019 in `Parameters_sources.csv`.
 - H2 (Hong 52/158): the author believes the mix was deliberate; to be documented (see `author_notes_2026-11-25.md`, section 3).
+  - Update 2026-12-01: resolved; paper 2 uses 52/156, paper 1 keeps 158 (audit H2).
 
 ## Update, 2026-11-26 (Lee 2019 supplement; D'Amico 2006)
 

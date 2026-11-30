@@ -65,12 +65,13 @@ Notes on the refits:
 - Not confirmed as "just a typo": inferred: the likelihood makes the median in stage C the sum of the times in C and D, so medians of 7 (C) and 6 (D) leave about one month for stage C; the fit compensates with p_C = 0.82. With m_D = 4 the gap is 3 months. This is a structural symptom of H4, not only a transcription issue.
 - Impact on headline outcome is small; impact on individual p_C is large. Flag for the author.
 
-### H2. n_sym (158 versus 156): partially confirmed
+### H2. n_sym (158 versus 156): resolved 2026-12-01, paper 2 uses 52/156
 - Hong text: 75 of 127 A/B and 35 of 139 C/D in surveillance (HON18-AB-s, -CD-s). Box 1: A 70 + B 59 = 129 (HON18-AB-box), C 98 + D 41 = 139, 4 unstaged.
 - Text basis: non-surveillance A/B = 127 - 75 = 52, C/D = 139 - 35 = 104, so 52 of 156 (HON18-nsstaged, inferred).
 - Box 1 basis: A/B = 129 - 75 = 54, so 54 of 158. The code's 52 of 158 mixes the text numerator with the Box 1 denominator, so neither version is internally consistent (inferred). The paper's 52/156 uses the text numbers.
 - Effect: 52/156 raises Sym_A by 1.7% (0.01016 to 0.01033), life-years +0.08; 54/158 raises Sym_A by 5.0%, life-years +0.24. Other seven parameters do not move. Immaterial next to the bootstrap CI (Sym_A 0.0067-0.0159).
-- Correct pair is 54/158 if Box 1 is right and the text "127" is a typo (sum of the text stage totals gives 127 + 139 = 266, versus 268 staged in Box 1; inferred: Box 1 is more likely right, but the paper does not say).
+- Superseded: this bullet said the correct pair was 54/158 if the text "127" was a typo. The reconciliation below shows it is not a typo.
+- Reconciliation (author, 2026-12-01): every Hong count fits if 4 patients lack surveillance status and 4 lack stage, with 2 lacking both. A/B: 75 surveillance / 52 not / 2 unknown = 129 (Box 1); C/D: 35 / 104 / 0 = 139; unstaged: 0 / 2 / 2 = 4; totals 110 / 158 / 4 = 272. The text's 127 and 139 count only patients with known surveillance status (75/127 = 59%, as printed), so neither the text nor Box 1 is in error. The 2 unstaged non-participants are missing data, not "not early", so the correct binomial is 52/156. Paper 2 uses 52/156 (`CALIBRATION_N_SYM` in `R/bootstrap.R`), with new reproducible bootstrap resamples and a full refit of `papers/stochastic/data/Parameters.csv` (see `papers/stochastic/README.md`, Calibration). Paper 1 keeps 52/158 so its published results and the G9 refit are unchanged.
 
 - (Updated with addendum evidence.) Nguyen 2023 Appendix Table A1 uses Hong's stage shares as A+B 0.333 = 52/156, C+D 0.667 and, under US, A+B 0.682 = 75/110: another published reading of the same paper that supports the text-basis pair (not independent data).
 
@@ -133,7 +134,7 @@ Status: closed = adequate for the paper-2 parameter value or prior; partial = ne
 | G-10 | Confirmatory test sensitivity and specificity (CT/MRI) and work-up delay; the Sens_X calibration is an end-to-end programme sensitivity, so these must not be counted twice. | partial | Delay now informed: Huang 2018 median 1.6 months (range 0-67; mean 5.8 under surveillance). Pathway shares (CT for all, MRI 50%, biopsy 5%: Hui price supplement; CT 80/90%, MRI 10/20%: Worthington, Nguyen) are assumptions. Supports Sens_Conf_X = 1 end-to-end with Conf_delay = 1. |
 | G-11 | Adherence: only unpublished single-centre data; need published surveillance-completion data and their time pattern in Australian or comparable HCV cohorts (to validate Pi, Att). | partial | Added Low 2021 PTUDS bands (3.9/9.2/22.2/64.8%, median 84.2%, index-scan selection), Haq 2021 (40% ever enrolled; 76.6% adherent), Nguyen retention 0.67/0.47/0.40/0.24 at 1/2/5/10 y (US HBV). |
 | G-12 | LOWER/UPPER TODO for p_HCC, L_X, Sens_B-D, Sym_0, Sym_C, Sym_D in `Parameters_sources.csv`. | partial | Sens_B-D from Tzartzeva CI (0.67-0.92, via Worthington); competing death and HCC-incidence ranges (Nguyen); Sym_C lower bound could drop below 0.17 (Worthington-implied C/D about 0.117 per month, inferred). Still none for L_X beyond the R2 bracket. |
-| G-13 | Hong 2018 count inconsistency (127 versus 129 A/B; 156 versus 158): need author data or erratum; also Khalili Fig 1 versus Table 1 (47 versus 59). | partial | Nguyen's appendix uses Hong as 52/156 (A+B 0.333) and 75/110 (0.682), a second reading favouring the text basis; not independent data. Khalili not addressed. |
+| G-13 | Hong 2018 count inconsistency (127 versus 129 A/B; 156 versus 158): need author data or erratum; also Khalili Fig 1 versus Table 1 (47 versus 59). | partial (Hong resolved 2026-12-01, see H2; Khalili open) | Nguyen's appendix uses Hong as 52/156 (A+B 0.333) and 75/110 (0.682), a second reading favouring the text basis; not independent data. Khalili not addressed. |
 | G-14 | BCLC 0 data: n = 12 in Giannini and no BCLC 0 in Hong; need more data on BCLC 0 sojourn time and Sens_0. | partial | Huang 2018: BCLC 0 share 22% under surveillance (0:A about 0.37) vs 6% without (about 0.15); Yoon US sensitivity 18% at BCLC 0 (small n). No sojourn data. |
 
 ## Author decisions, 2026-11-25
@@ -142,3 +143,4 @@ Status: closed = adequate for the paper-2 parameter value or prior; partial = ne
 - Conf_delay: 1 month is the paper 2 base case (Huang 2018, `HUA18-diagInt`); 0 is the sensitivity scenario.
 - Lee citation relabelled to Lee 2019 in `Parameters_sources.csv`.
 - H2 (Hong 52/158): the author believes the mix was deliberate; to be documented (see `author_notes_2026-11-25.md`, section 3).
+  - Update 2026-12-01: the counts reconcile with 2 non-participants unstaged. Paper 2 uses 52/156; paper 1 keeps 158 (see H2).

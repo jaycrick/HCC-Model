@@ -34,7 +34,7 @@ PUBLISHED_MLE <- c(
   Sym_A = 0.01015362
 )
 
-#' Observed calibration data, defined once (Cumming et al. 2024, Cancers
+#' Observed calibration data for one paper (Cumming et al. 2024, Cancers
 #' 16:2745, and its Supplement, p. 3 and footnote 2).
 #'
 #' One row per BCLC stage, in the order 0, A, B, C, D:
@@ -51,10 +51,15 @@ PUBLISHED_MLE <- c(
 #' `dx` holds the diagnosis counts: `Dx_0` of `n_early` early-stage cases were
 #' found at BCLC 0 and `Dx_A` of the remaining `n_early - Dx_0` at BCLC A,
 #' and `Dx_sym_early` of `n_sym` symptomatic cases were found at BCLC 0 or A.
+#' Only `n_sym` differs between papers (CALIBRATION_N_SYM).
 #'
-#' @format A list: `stage` (data frame: stage, n, med, mlen, j) and `dx`
+#' @param paper  Paper id (directory name under papers/).
+#' @return A list: `stage` (data frame: stage, n, med, mlen, j) and `dx`
 #'   (named numeric: Dx_0, Dx_A, Dx_sym_early, n_early, n_sym).
-calibration_data <- local({
+calibration_data_for <- function(paper) {
+  if (!paper %in% names(CALIBRATION_N_SYM)) {
+    stop("no calibration data for paper '", paper, "'")
+  }
   stage <- data.frame(
     stage = STAGE_IDS,
     n = c(12, 101, 139, 138, 210),
@@ -71,12 +76,37 @@ calibration_data <- local({
   stage$j <- (stage$mlen + 1) / 2
   list(
     stage = stage,
-    # Finding P3: paper Sec. 2.2.2 says "52 of n = 156"; the supplement
-    # (Sec. 2.1.1, p. 3: s-bar = 158, D_alpha = 127 - 75 = 52) and the code
-    # use 158, which reproduces the published MLE.
-    dx = c(Dx_0 = 36, Dx_A = 51, Dx_sym_early = 52, n_early = 109, n_sym = 158)
+    dx = c(
+      Dx_0 = 36,
+      Dx_A = 51,
+      Dx_sym_early = 52,
+      n_early = 109,
+      n_sym = CALIBRATION_N_SYM[[paper]]
+    )
   )
-})
+}
+
+# Denominator of the Hong 2018 symptomatic-detection binomial, per paper.
+# - 2024-cancers: 158, as published (Supplement Sec. 2.1.1, p. 3: s-bar =
+#   158). Kept so that paper 1 and PUBLISHED_MLE reproduce (finding P3).
+# - stochastic (paper 2): 156, as in paper 1 Sec. 2.2.2 ("52 of n = 156").
+#   Audit H2, resolved 2026-12-01. Hong 2018 reconciles fully if 4 patients
+#   lack surveillance status and 4 lack stage, with 2 lacking both
+#   (counts: surveillance / not / unknown):
+#     A/B      75 /  52 / 2  = 129  (Box 1: 70 + 59)
+#     C/D      35 / 104 / 0  = 139  (Box 1: 98 + 41)
+#     unstaged  0 /   2 / 2  =   4
+#     total   110 / 158 / 4  = 272
+#   The text's 127 A/B and 139 C/D count only patients with known
+#   surveillance status (75/127 = 59%, as printed), so 127 is not a typo.
+#   The 2 unstaged non-participants are missing, not "not early", so the
+#   denominator is the 156 staged non-participants.
+CALIBRATION_N_SYM <- c(`2024-cancers` = 158, stochastic = 156)
+
+# The active paper's calibration data (options(hcc.paper), read when this file
+# is sourced; the default is paper 1). The likelihood functions take their
+# default data from here.
+calibration_data <- calibration_data_for(getOption("hcc.paper", DEFAULT_PAPER))
 
 # ----- Transition matrix ------------------------------------------------------
 
@@ -238,7 +268,7 @@ neg_log_lik <- function(
   # Share of symptomatic cases found at BCLC A, then at B given not A.
   # Supp. p.6 prints Pr(d_alpha) without the (1 - Sym) factors; that is a
   # typo. This form, Sym / (1 - (1-p)(1-Sym)), is the correct one: it gives
-  # 0.3289 at the MLE against 52/158 = 0.329 observed.
+  # 0.3289 at the MLE against 52/158 = 0.329 observed (paper 1).
   # Ref: Supplement p. 6, Pr(d_alpha) (finding P1: printed form is a typo)
   pr_sym_A <- Sym_A / (1 - (1 - p_A) * (1 - Sym_A))
   pr_sym_B <- Sym_B / (1 - (1 - p_B) * (1 - Sym_B))
@@ -537,6 +567,121 @@ refit_bootstrap <- function(
   )
 }
 
+# ----- Bootstrap resamples (reproducible, paper 2 on) -------------------------
+
+# Seed and size of each paper's calibration resamples. Paper 1 has none: its
+# resamples are the 2024 HPC output (list_of_resampled_milton_output.rds),
+# whose generating probabilities were not recorded, so they are kept as an
+# irreplaceable input (see papers/2024-cancers/README.md).
+RESAMPLE_SEED <- c(stochastic = 20261201L)
+N_RESAMPLES <- 10000L
+
+# RNG used for every resample draw, set explicitly so that a changed default
+# in a future R cannot change the draws.
+RESAMPLE_RNG_KIND <- c(
+  kind = "Mersenne-Twister",
+  normal.kind = "Inversion",
+  sample.kind = "Rejection"
+)
+
+#' Draws from the hypo-geometric distribution (sum of independent geometric
+#' numbers of failures with success probabilities `prob`).
+#'
+#' Same algorithm and random stream as hypogeom::rhypogeom() (damian-t-p
+#' fork, 0.0.0.9001), written out here so the resamples do not depend on that
+#' package's sampler: `n * length(prob)` rgeom() draws, summed in consecutive
+#' groups of `length(prob)`.
+#'
+#' @param n     Number of draws.
+#' @param prob  Success probabilities, one per stage.
+#' @return Numeric vector of length n.
+r_hypogeom <- function(n, prob) {
+  g <- stats::rgeom(n * length(prob), prob)
+  colSums(matrix(g, nrow = length(prob)))
+}
+
+#' Parametric bootstrap resamples of the calibration data.
+#'
+#' Ref: Supplement Sec. 2.1.4 (p. 7, bootstrap samples m_X*b, D_0*b, D_A*b,
+#' D_alpha*b). This is the recipe of the paper 1 HPC run
+#' (bootstrapped_param_calcs.R at tag v1.0.0-published), with every input
+#' recorded. For each resample, in this order:
+#'   - for stage D, C, B, A, 0 (k = 5..1): the median of `mlen[k]` draws of
+#'     (6 - k) + HypoGeom(par[k:5]), the same model as loglik_medians();
+#'   - D_0* ~ Bin(n_early, D_0 / n_early);
+#'   - D_A* ~ Bin(n_early - D_0*, D_A / (n_early - D_0));
+#'   - D_alpha* ~ Bin(n_sym, D_alpha / n_sym).
+#' The medians are parametric (from `par`); the counts use the observed
+#' proportions, as in paper 1. The RNG kind is set to RESAMPLE_RNG_KIND and
+#' the caller's RNG state (seed and kind) is restored on exit.
+#' With paper 1's data, seed 314 and its logged probabilities, this
+#' reproduces HPC resamples 1-3 exactly (tests/testthat/test-likelihood.R).
+#'
+#' @param n     Number of resamples.
+#' @param par   The 8 likelihood parameters (NLL_PAR_NAMES); only p_0..p_D
+#'   are used.
+#' @param seed  Integer seed.
+#' @param data  Calibration data (calibration_data_for()).
+#' @return A list of n numeric(8): m_0..m_D, D_0, D_A, D_alpha (the layout of
+#'   list_of_resampled_milton_output.rds), with attribute `recipe` recording
+#'   seed, par, data, RNG kind and R version.
+resample_calibration_inputs <- function(n, par, seed, data = calibration_data) {
+  stopifnot(length(par) == length(NLL_PAR_NAMES), n >= 1)
+  had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  old_seed <- if (had_seed) get(".Random.seed", envir = globalenv())
+  old_kind <- RNGkind()
+  on.exit({
+    do.call(RNGkind, as.list(old_kind))
+    if (had_seed) {
+      assign(".Random.seed", old_seed, envir = globalenv())
+    } else {
+      rm(".Random.seed", envir = globalenv())
+    }
+  })
+  do.call(set.seed, c(list(seed = seed), as.list(RESAMPLE_RNG_KIND)))
+
+  p <- unname(par[seq_along(STAGE_P_NAMES)])
+  mlen <- data$stage$mlen
+  dx <- data$dx
+  p_0 <- dx[["Dx_0"]] / dx[["n_early"]]
+  p_A <- dx[["Dx_A"]] / (dx[["n_early"]] - dx[["Dx_0"]])
+  p_sym <- dx[["Dx_sym_early"]] / dx[["n_sym"]]
+  out <- vector("list", n)
+  for (b in seq_len(n)) {
+    meds <- numeric(5)
+    for (k in 5:1) {
+      meds[k] <- stats::median((6 - k) + r_hypogeom(mlen[k], p[k:5]))
+    }
+    d_0 <- stats::rbinom(1, dx[["n_early"]], p_0)
+    d_A <- stats::rbinom(1, dx[["n_early"]] - d_0, p_A)
+    d_alpha <- stats::rbinom(1, dx[["n_sym"]], p_sym)
+    out[[b]] <- c(meds, d_0, d_A, d_alpha)
+  }
+  attr(out, "recipe") <- list(
+    seed = seed,
+    par = setNames(unname(par), NLL_PAR_NAMES),
+    data = data,
+    rng_kind = RESAMPLE_RNG_KIND,
+    r_version = R.version.string
+  )
+  out
+}
+
+#' Path of the active paper's bootstrap resamples: the 2024 HPC output for
+#' paper 1, data-derived/calibration_resamples.rds for later papers
+#' (tools/make_calibration_resamples.R).
+#'
+#' @param paper  Paper id.
+#' @return An absolute path.
+calibration_resamples_path <- function(paper = getOption("hcc.paper", DEFAULT_PAPER)) {
+  f <- if (paper == "2024-cancers") {
+    "list_of_resampled_milton_output.rds"
+  } else {
+    "calibration_resamples.rds"
+  }
+  paper_path("data-derived", f, paper = paper)
+}
+
 # ----- Bootstrap outputs (shipped RDS inputs) ---------------------------------
 
 #' Bootstrapped calibration inputs (m_*, D_*) in long form, from the HPC
@@ -547,9 +692,7 @@ refit_bootstrap <- function(
 #'
 #' @param path  Path to the shipped RDS (list of resampled inputs).
 #' @return Long tibble with columns `name` and `value`.
-bootstrap_inputs_long <- function(
-  path = paper_path("data-derived", "list_of_resampled_milton_output.rds")
-) {
+bootstrap_inputs_long <- function(path = calibration_resamples_path()) {
   nms <- c("m_0", "m_A", "m_B", "m_C", "m_D", "D_0", "D_A", "D_alpha")
   tibble(all = readRDS(path)) |>
     unnest_wider(all, names_sep = "Yes", names_repair = ~nms) |>

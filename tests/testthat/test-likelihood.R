@@ -262,3 +262,72 @@ test_that("G9: fit_mle from c(NM_START, CSV) reproduces the CSV", {
     label = "NLL(CSV) < NLL(stale pre-G7 hypo_probs)"
   )
 })
+
+# ----- Per-paper calibration data and reproducible resamples -----------------
+
+test_that("n_sym is 158 for paper 1 (published) and 156 for paper 2 (H2)", {
+  expect_identical(calibration_data_for("2024-cancers")$dx[["n_sym"]], 158)
+  expect_identical(calibration_data_for("stochastic")$dx[["n_sym"]], 156)
+  # The test suite runs as paper 1, so the likelihood defaults are published.
+  expect_identical(calibration_data$dx[["n_sym"]], 158)
+  p1 <- calibration_data_for("2024-cancers")
+  p2 <- calibration_data_for("stochastic")
+  p1$dx[["n_sym"]] <- 156
+  expect_identical(p1, p2, label = "papers differ only in n_sym")
+  expect_error(calibration_data_for("nonexistent"))
+})
+
+test_that("r_hypogeom gives the same draws as hypogeom::rhypogeom", {
+  probs <- c(0.055, 0.34, 0.35, 0.16)
+  set.seed(314)
+  a <- hypogeom::rhypogeom(500, probs)
+  set.seed(314)
+  b <- r_hypogeom(500, probs)
+  expect_identical(as.numeric(a), b)
+})
+
+test_that("resampler with paper 1's recipe reproduces HPC resamples 1-3", {
+  # Probabilities and seed of bootstrapped_param_calcs.R (v1.0.0-published).
+  # The HPC run diverges from resample 4: its exact inputs were not recorded.
+  hpc_probs <- c(
+    0.07982013,
+    0.05540597,
+    0.33922926,
+    0.35681215,
+    0.16023503,
+    0.21878495,
+    0.54017653,
+    0.01015650
+  )
+  set.seed(99)
+  before <- .Random.seed
+  r <- resample_calibration_inputs(
+    3,
+    hpc_probs,
+    314,
+    calibration_data_for("2024-cancers")
+  )
+  expect_identical(.Random.seed, before, label = "caller's RNG state restored")
+  milton <- readRDS(calibration_resamples_path("2024-cancers"))
+  expect_identical(lapply(r, unname), lapply(milton[1:3], as.numeric))
+})
+
+test_that("paper 2 resamples are reproducible from their recorded recipe", {
+  path <- calibration_resamples_path("stochastic")
+  skip_if_not(file.exists(path))
+  res <- readRDS(path)
+  rec <- attr(res, "recipe")
+  expect_length(res, N_RESAMPLES)
+  expect_identical(rec$seed, RESAMPLE_SEED[["stochastic"]])
+  expect_identical(rec$data, calibration_data_for("stochastic"))
+  expect_identical(rec$rng_kind, RESAMPLE_RNG_KIND)
+  # The generating par is the paper 2 point MLE (tools/make_calibration_resamples.R).
+  d2 <- calibration_data_for("stochastic")$dx
+  point <- fit_mle(list(NM_START, PUBLISHED_MLE), n_sym = d2[["n_sym"]])
+  # Tolerance, not identity: the optimiser can amplify BLAS round-off. The
+  # draws below use rec$par itself, so they are exact.
+  expect_equal(rec$par, setNames(unname(point$par), NLL_PAR_NAMES), tolerance = 1e-9)
+  # Resamples are drawn in sequence, so the first 50 regenerate exactly.
+  again <- resample_calibration_inputs(50, rec$par, rec$seed, rec$data)
+  expect_identical(again[1:50], res[1:50], ignore_attr = TRUE)
+})

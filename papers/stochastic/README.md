@@ -18,7 +18,8 @@ papers/stochastic/
 │   └── 01_fit_adherence.R   # adherence fit, CIs, bootstrap, GOF, sensitivity
 ├── data/              # this paper's Parameters CSVs and the aggregate adherence tables
 │   └── README.md      # how the tables were cleaned
-├── data-derived/      # adherence_bootstrap.rds (regenerable, Git LFS)
+├── data-derived/      # adherence_bootstrap.rds, calibration_resamples.rds, resampled_pars.rds,
+│                      # bootstrap_fit_diagnostics.rds (all regenerable, Git LFS)
 ├── output/            # git-ignored (ledger, model comparison, sensitivity)
 └── figures/           # git-ignored
 ```
@@ -172,6 +173,39 @@ adherence models cannot be mixed. Scripts pass `adherence = "due"` explicitly.
 
 The values are therefore not comparable between papers: `Att_*` are monthly
 rates while due, not probabilities per scheduled scan.
+
+## Calibration of progression and detection parameters
+
+The eight likelihood parameters (`p_0`..`p_D`, `Sens_0`, `Sens_A`, `Sym_A`;
+`Sym_B = 8 * Sym_A`) use paper 1's likelihood and data, with one change:
+the Hong 2018 symptomatic-detection binomial is **52 of 156**, not 52 of 158
+(`CALIBRATION_N_SYM` in `R/bootstrap.R`; audit H2 in
+`literature/calibration_audit.md`). The 2 non-participants without a BCLC
+stage are dropped as missing. Paper 1 keeps 158, so its results are unchanged.
+
+The bootstrap is reproducible from the repository, unlike paper 1's (whose
+2024 HPC resamples are kept as an irreplaceable input):
+
+1. `Rscript tools/make_calibration_resamples.R --paper stochastic` fits the
+   point MLE (`fit_mle(list(NM_START, PUBLISHED_MLE))`, deterministic), then
+   draws 10,000 parametric bootstrap resamples with
+   `resample_calibration_inputs()` (paper 1's recipe: stage medians from the
+   fitted hypo-geometric model, counts from the observed proportions), seed
+   `RESAMPLE_SEED[["stochastic"]]` = 20261201 and RNG kind
+   `RESAMPLE_RNG_KIND` set explicitly. It writes
+   `data-derived/calibration_resamples.rds`; the attribute `recipe` records
+   seed, generating parameters, data, RNG kind and R version. The draws use
+   only base R (`rgeom`, `rbinom`, `median`). Two runs give byte-identical
+   files, and `test-likelihood.R` regenerates the first 50 resamples from the
+   recipe.
+2. `Rscript tools/refit_calibration.R --paper stochastic --cores 10` refits
+   the point MLE and every resample (no random numbers; the result does not
+   depend on `--cores`). It writes `data-derived/resampled_pars.rds`,
+   `data-derived/bootstrap_fit_diagnostics.rds` and the calibrated rows of
+   `data/Parameters.csv` (POINT = MLE, LOWER/UPPER = bootstrap 2.5/97.5%).
+   There are no HPC estimates to start from, so each resample is polished
+   from the point MLE, with a Nelder-Mead fallback from the point MLE and
+   `NM_START`, and a 200-resample multi-start audit.
 
 ## Confirmatory test after a positive ultrasound
 

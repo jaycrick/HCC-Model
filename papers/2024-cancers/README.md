@@ -115,7 +115,9 @@ working from a clone.
 
 \* The resampling code is in `bootstrapped_param_calcs.R` of
 `v1.0.0-published` (commented out, `set.seed(314)`). Rerunning it reproduces
-the first five of the 10,000 resamples exactly and then diverges, because the
+the first three of the 10,000 resamples exactly and then diverges (checked
+2026-12-01 with `resample_calibration_inputs()`, which implements the same
+recipe; see `test-likelihood.R`; earlier notes said five), because the
 exact probability vector used for the HPC run was not recorded.
 
 From the repository root, with the packages from `rproj.lock`

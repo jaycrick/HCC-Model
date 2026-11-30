@@ -65,7 +65,7 @@ The assumption throughout is exponential survival, so mean = median / ln 2, and 
    - That is far above the roughly 0.5 seen with curative-intent therapy, and not attainable alongside 4-5% per year competing mortality in cirrhosis.
 5. **Conclusion (inferred).** L_A, L_B and L_C are plausible in magnitude, but L_0 = 12.5 looks 3-4 times too high. Before changing anything, check whether L_0 used a different definition, e.g. no competing mortality or a lifetime extrapolation.
 
-## 3. Hong 2018 numerator and denominator (to review)
+## 3. Hong 2018 numerator and denominator (resolved 2026-12-01)
 
 **What the paper says, and where.**
 
@@ -86,7 +86,18 @@ The 158 total in the Box 1 row matches Box 3's participant count, 110 yes vs 158
 - 52/156: Sym_A +1.7%, life-years +0.08.
 - 54/158: Sym_A +5.0%, life-years +0.24.
 
-**Your note.** You think the mix was deliberate, because the quantity you were testing differed from the reported split. If so, write down what the 158 denominator represents, e.g. "all non-participants including 2 with unrecorded stage, counted as not early". Record it in `R/bootstrap.R` next to the existing P3 comment, so the choice is documented, not just reproduced.
+**Resolution (2026-12-01).** Reconciliation (author, 2026-12-01): every Hong count fits if 4 patients lack surveillance status and 4 lack stage, with 2 lacking both. A/B: 75 surveillance / 52 not / 2 unknown = 129 (Box 1); C/D: 35 / 104 / 0 = 139; unstaged: 0 / 2 / 2 = 4; totals 110 / 158 / 4 = 272. The text's 127 and 139 count only patients with known surveillance status (75/127 = 59%, as printed), so neither the text nor Box 1 is in error.
+
+| | Surveillance | Not | Unknown | Total |
+|---|---|---|---|---|
+| A/B | 75 | 52 | 2 | 129 |
+| C/D | 35 | 104 | 0 | 139 |
+| Unstaged | 0 | 2 | 2 | 4 |
+| Total | 110 | 158 | 4 | 272 |
+
+The correct binomial is therefore 52/156: the 2 unstaged non-participants are dropped as missing. Paper 2 uses `n_sym = 156` (`CALIBRATION_N_SYM` in `R/bootstrap.R`, with this table in a comment), with new reproducible bootstrap resamples and a full refit. Paper 1 keeps 158.
+
+**Your note (superseded by the resolution above).** You think the mix was deliberate, because the quantity you were testing differed from the reported split. If so, write down what the 158 denominator represents, e.g. "all non-participants including 2 with unrecorded stage, counted as not early". Record it in `R/bootstrap.R` next to the existing P3 comment, so the choice is documented, not just reproduced.
 
 ## 4. How Sens_0 = 0.28 (instead of 0.21) was reached (inferred, not a refit)
 
