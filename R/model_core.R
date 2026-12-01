@@ -29,7 +29,8 @@ SYM_B_RATIO <- 8
 #'
 #' The optional confirmatory-test parameters (`CONF_NAMES`, paper 2) are always
 #' accepted, also when `params` does not contain them (paper 1's CSV does not);
-#' likewise the growth-type parameters (`TYPE_NAMES`).
+#' likewise the growth-type parameters (`TYPE_NAMES`) and the mortality
+#' parameters (`MORT_NAMES`).
 #'
 #' Ref: none (code safeguard, not part of the publication's model).
 #'
@@ -44,7 +45,7 @@ modify_params <- function(params, overrides) {
   if (is.null(nms) || any(nms == "")) {
     stop("unnamed parameter override(s); all overrides must be named")
   }
-  unknown <- setdiff(nms, c(names(params), CONF_NAMES, TYPE_NAMES))
+  unknown <- setdiff(nms, c(names(params), CONF_NAMES, TYPE_NAMES, MORT_NAMES))
   if (length(unknown) > 0) {
     stop("unknown parameter(s): ", paste(unknown, collapse = ", "))
   }
@@ -242,6 +243,82 @@ mix_types_mat <- function(types, engine, x, params, n, conf, N) {
   lapply(res, sum_groups, rows = rows)
 }
 
+#' Mortality parameters of `params` as engine-ready arrays, or NULL if inactive.
+#'
+#' Inactive (NULL) when none of `MORT_NAMES` is in `params` or all given values
+#' are 0, so the engines then take their original code path (bit-identical,
+#' no extra random numbers). Absent names are 0. Errors if a value is outside
+#' [0, 1] or `Mu_bg + Mu_X > 1` (competing risks).
+#'
+#' Semantics (all engines). At the START of each month, before progression,
+#' every undiagnosed person (any slot, and Recall) in state s dies of a
+#' non-HCC cause with probability `Mu_bg`, or of HCC with probability `Mu_X`
+#' (stages 0..C only; competing, so survive with 1 - Mu_bg - Mu_X); the
+#' survivors then follow the existing sequence (progression, symptomatic
+#' detection, screening, work-up). HCC deaths are added to `dx[, 7]`, exactly
+#' like the existing BCLC D -> Mortality flow, which is also an undiagnosed HCC
+#' death (`sym_prob[, 7] = 1` moves anyone reaching Mortality into `dx[, 7]`).
+#' Non-HCC deaths are removed from the cohort and never reach `dx[, 7]`; they
+#' are counted in `deaths_bg`.
+#'
+#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#'
+#' @param params  Named parameter list (elements of length 1 or N).
+#' @param N       Number of cohorts.
+#' @return NULL, or list(bg = length-N `Mu_bg`; hcc = N x 7 matrix with
+#'   `Mu_0..Mu_C` in columns 2-5 (BCLC 0..C) and 0 elsewhere).
+mort_params <- function(params, N = 1) {
+  have <- intersect(MORT_NAMES, names(params))
+  vals <- lapply(setNames(MORT_NAMES, MORT_NAMES), function(nm) {
+    if (nm %in% have) params[[nm]] else 0
+  })
+  if (length(have) == 0 || all(unlist(vals) == 0)) {
+    return(NULL)
+  }
+  if (any(unlist(vals) < 0 | unlist(vals) > 1)) {
+    stop("Mu_bg and Mu_0..Mu_C must be probabilities in [0, 1]")
+  }
+  bg <- rep_len(vals$Mu_bg, N)
+  hcc <- cbind(0, param_matrix(vals, MORT_HCC_NAMES, N), 0, 0)
+  if (any(bg + hcc > 1 + 1e-12)) {
+    stop("Mu_bg + Mu_X must be <= 1 (competing risks)")
+  }
+  list(bg = bg, hcc = hcc)
+}
+
+#' One month of deaths among undiagnosed people (N x 7 state matrix).
+#'
+#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#'
+#' @param vec   N x 7 people (undiagnosed or in Recall) by true state.
+#' @param mort  List from `mort_params()`.
+#' @return List: `vec` (survivors), `bg` (N x 7 non-HCC deaths), `hcc` (N x 7
+#'   HCC deaths by stage; add `rowSums(hcc)` to `dx[, 7]`).
+mort_step <- function(vec, mort) {
+  bg <- vec * mort$bg
+  hcc <- vec * mort$hcc
+  list(vec = vec - bg - hcc, bg = bg, hcc = hcc)
+}
+
+#' Add the mortality counts to an engine's result list (when active).
+#'
+#' @param res   Engine result list.
+#' @param mort  List from `mort_params()`, or NULL.
+#' @param bg    N x 7 non-HCC deaths by true state.
+#' @param hcc   N x 7 HCC deaths from undiagnosed stages 0..C (the D column is
+#'              0: the D -> Mortality flow is recorded in `dx[, 7]` as before;
+#'              these deaths are also already inside `dx[, 7]`).
+#' @return `res`, with `deaths_bg` and `deaths_hcc` appended if `mort` is not
+#'   NULL. Then `sum(dx) + sum(undiagnosed) + sum(in_recall) + sum(false_dx) +
+#'   sum(deaths_bg)` equals the total cohort size.
+mort_result <- function(res, mort, bg, hcc) {
+  if (is.null(mort)) {
+    return(res)
+  }
+  colnames(bg) <- colnames(hcc) <- stage_list
+  c(res, list(deaths_bg = bg, deaths_hcc = hcc))
+}
+
 #' Are all confirmatory-test parameters at their defaults?
 #'
 #' TRUE means every positive ultrasound is a diagnosis in the same month, which
@@ -364,12 +441,33 @@ screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
   # Ref: Cumming 2024, Fig. 1 (attend ultrasound: p_NA, p_CA, p_Att)
   attend <- cbind(0, matrix(rep_len(Pr_Att, N), N, 5), 1)
   vec <- cbind(rep_len(n, N), matrix(0, N, 6)) # undiagnosed per state
+  mort <- mort_params(params, N)
   if (!conf_is_default(conf)) {
-    return(screen_cohort_conf_mat(vec, p, stay, sym_prob, US_probs, Pr_Att, conf, t, m))
+    return(screen_cohort_conf_mat(
+      vec,
+      p,
+      stay,
+      sym_prob,
+      US_probs,
+      Pr_Att,
+      conf,
+      t,
+      m,
+      mort
+    ))
   }
   Dx <- matrix(0, N, 7)
   recalls <- matrix(0, N, 7)
+  dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      d <- mort_step(vec, mort)
+      vec <- d$vec
+      Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+      dbg <- dbg + d$bg
+      dhcc <- dhcc + d$hcc
+    }
     # Ref: Cumming 2024, Fig. 1 ("1 month", progress to next BCLC stage)
     vec <- progress_step(vec, p, stay)
     # Ref: Cumming 2024, Fig. 1 (symptoms or incidental diagnosis, Sym_X)
@@ -386,7 +484,7 @@ screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
     }
   }
   colnames(Dx) <- colnames(vec) <- stage_list
-  conf_result(
+  res <- conf_result(
     list(dx = Dx, undiagnosed = vec),
     recalls,
     rowSums(recalls),
@@ -394,6 +492,7 @@ screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
     matrix(0, N, 5),
     matrix(0, N, 7)
   )
+  mort_result(res, mort, dbg, dhcc)
 }
 
 #' Scheduled-surveillance engine, with the growth-type mixture when active.
@@ -443,6 +542,7 @@ screen_cohort_mat <- function(Pr_Att, params, n, t, m, conf = conf_params(params
 #' @param conf      List from `conf_params()` (not all defaults).
 #' @param t         Months.
 #' @param m         Ultrasound interval in months.
+#' @param mort      List from `mort_params()`, or NULL.
 #' @return As `screen_cohort_mat()`.
 screen_cohort_conf_mat <- function(
   vec,
@@ -453,7 +553,8 @@ screen_cohort_conf_mat <- function(
   Pr_Att,
   conf,
   t,
-  m
+  m,
+  mort = NULL
 ) {
   N <- nrow(vec)
   delay <- unique(conf$Conf_delay)
@@ -464,7 +565,23 @@ screen_cohort_conf_mat <- function(
   Dx <- recalls <- rec <- matrix(0, N, 7)
   conf_tests <- false_dx <- numeric(N)
   missed <- matrix(0, N, 5)
+  dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      d <- mort_step(vec, mort)
+      vec <- d$vec
+      Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+      dbg <- dbg + d$bg
+      dhcc <- dhcc + d$hcc
+      if (delay == 1) {
+        d <- mort_step(rec, mort)
+        rec <- d$vec
+        Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+    }
     vec <- progress_step(vec, p, stay)
     sym <- vec * sym_prob
     Dx <- Dx + sym
@@ -501,7 +618,7 @@ screen_cohort_conf_mat <- function(
     vec <- vec + held
   }
   colnames(Dx) <- colnames(vec) <- stage_list
-  conf_result(
+  res <- conf_result(
     list(dx = Dx, undiagnosed = vec),
     recalls,
     conf_tests,
@@ -509,6 +626,7 @@ screen_cohort_conf_mat <- function(
     missed,
     rec
   )
+  mort_result(res, mort, dbg, dhcc)
 }
 
 #' Vectorised "due-until-attend" detection model: N cohorts at once.
@@ -576,12 +694,34 @@ screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
   qv <- rep_len(q, N) # row-wise: multiplies each column of an N x 7 matrix
   slots <- replicate(m, matrix(0, N, 7), simplify = FALSE)
   slots[[if (init == "due") m else 1]] <- cbind(rep_len(n, N), matrix(0, N, 6))
+  mort <- mort_params(params, N)
   if (!conf_is_default(conf)) {
-    return(screen_cohort_due_conf_mat(slots, p, stay, sym_prob, US_probs, qv, conf, t))
+    return(screen_cohort_due_conf_mat(
+      slots,
+      p,
+      stay,
+      sym_prob,
+      US_probs,
+      qv,
+      conf,
+      t,
+      mort
+    ))
   }
   Dx <- recalls <- matrix(0, N, 7)
   scans <- numeric(N)
+  dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      for (k in seq_len(m)) {
+        d <- mort_step(slots[[k]], mort)
+        slots[[k]] <- d$vec
+        Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+    }
     for (k in seq_len(m)) {
       vec <- progress_step(slots[[k]], p, stay)
       sym <- vec * sym_prob
@@ -604,7 +744,7 @@ screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
   }
   vec <- Reduce(`+`, slots)
   colnames(Dx) <- colnames(vec) <- stage_list
-  conf_result(
+  res <- conf_result(
     list(dx = Dx, undiagnosed = vec, scans = scans),
     recalls,
     rowSums(recalls),
@@ -612,6 +752,7 @@ screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
     matrix(0, N, 5),
     matrix(0, N, 7)
   )
+  mort_result(res, mort, dbg, dhcc)
 }
 
 #' Due-until-attend engine, with the growth-type mixture when active.
@@ -665,6 +806,7 @@ screen_cohort_due_mat <- function(
 #' @param qv        Length-N attendance probability while due.
 #' @param conf      List from `conf_params()` (not all defaults).
 #' @param t         Months.
+#' @param mort      List from `mort_params()`, or NULL.
 #' @return As `screen_cohort_due_mat()`.
 screen_cohort_due_conf_mat <- function(
   slots,
@@ -674,7 +816,8 @@ screen_cohort_due_conf_mat <- function(
   US_probs,
   qv,
   conf,
-  t
+  t,
+  mort = NULL
 ) {
   m <- length(slots)
   N <- nrow(slots[[1]])
@@ -685,7 +828,25 @@ screen_cohort_due_conf_mat <- function(
   Dx <- recalls <- rec <- matrix(0, N, 7)
   scans <- conf_tests <- false_dx <- numeric(N)
   missed <- matrix(0, N, 5)
+  dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      for (k in seq_len(m)) {
+        d <- mort_step(slots[[k]], mort)
+        slots[[k]] <- d$vec
+        Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+      if (delay == 1) {
+        d <- mort_step(rec, mort)
+        rec <- d$vec
+        Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+    }
     for (k in seq_len(m)) {
       vec <- progress_step(slots[[k]], p, stay)
       sym <- vec * sym_prob
@@ -732,7 +893,7 @@ screen_cohort_due_conf_mat <- function(
   }
   vec <- Reduce(`+`, slots)
   colnames(Dx) <- colnames(vec) <- stage_list
-  conf_result(
+  res <- conf_result(
     list(dx = Dx, undiagnosed = vec, scans = scans),
     recalls,
     conf_tests,
@@ -740,6 +901,7 @@ screen_cohort_due_conf_mat <- function(
     missed,
     rec
   )
+  mort_result(res, mort, dbg, dhcc)
 }
 
 #' One monthly step of the progression model on an N x 7 state matrix.

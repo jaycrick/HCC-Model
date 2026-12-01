@@ -49,6 +49,57 @@ sim_detail <- function(dx, recalls, conf_tests, false_dx, missed, rec) {
   )
 }
 
+#' Mortality parameters for the stochastic engines (scalars), or NULL.
+#'
+#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#'
+#' @param params  Named parameter list (scalars).
+#' @return NULL when inactive, else `mort_params()` with `hcc` a length-7 vector.
+sim_mort_params <- function(params) {
+  mort <- mort_params(params, 1)
+  if (!is.null(mort)) {
+    mort$hcc <- mort$hcc[1, ]
+  }
+  mort
+}
+
+#' One month of deaths among undiagnosed people, binomial draws (one cohort).
+#'
+#' Competing risks from the start-of-month counts: non-HCC death with
+#' probability `Mu_bg`, then HCC death among the rest with `Mu_X / (1 - Mu_bg)`
+#' (so the marginal probabilities are `Mu_bg` and `Mu_X`). Called only when
+#' mortality is active, so no extra random numbers are drawn otherwise.
+#'
+#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#'
+#' @param vec   Length-7 counts.
+#' @param mort  List from `sim_mort_params()`.
+#' @return List: `vec` (survivors), `bg`, `hcc` (length 7 each).
+sim_mort_step <- function(vec, mort) {
+  bg <- rbinom(7, vec, mort$bg)
+  p_hcc <- if (mort$bg < 1) pmin(1, mort$hcc / (1 - mort$bg)) else rep(0, 7)
+  hcc <- rbinom(7, vec - bg, p_hcc)
+  list(vec = vec - bg - hcc, bg = bg, hcc = hcc)
+}
+
+#' Add `deaths_bg` and `deaths_hcc` (length 7, named) to a detail list if active.
+#'
+#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#'
+#' @param res   Detail list.
+#' @param mort  `sim_mort_params()` result or NULL.
+#' @param bg,hcc  Length-7 death counts.
+#' @return `res`, extended when `mort` is not NULL.
+sim_mort_detail <- function(res, mort, bg, hcc) {
+  if (is.null(mort)) {
+    return(res)
+  }
+  c(
+    res,
+    list(deaths_bg = setNames(bg, stage_list), deaths_hcc = setNames(hcc, stage_list))
+  )
+}
+
 #' Sum the outputs of several stochastic runs.
 #'
 #' Ref: none (helper for the simulators).
@@ -146,7 +197,24 @@ simulate_cohort <- function(
   dx <- recalls <- rec <- rep(0, 7)
   conf_tests <- false_dx <- 0
   missed <- rep(0, 5)
+  mort <- sim_mort_params(params)
+  dbg <- dhcc <- rep(0, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      d <- sim_mort_step(vec, mort)
+      vec <- d$vec
+      dx[7] <- dx[7] + sum(d$hcc)
+      dbg <- dbg + d$bg
+      dhcc <- dhcc + d$hcc
+      if (conf_on && delay == 1) {
+        d <- sim_mort_step(rec, mort)
+        rec <- d$vec
+        dx[7] <- dx[7] + sum(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+    }
     # Ref: Cumming 2024, Fig. 1 (progress to next BCLC stage)
     move <- rbinom(6, vec[1:6], p_move) # all draws use start-of-month counts
     vec <- vec - c(move, 0) + c(0, move)
@@ -201,7 +269,12 @@ simulate_cohort <- function(
   if (!conf_on) {
     conf_tests <- sum(recalls)
   }
-  sim_detail(dx, recalls, conf_tests, false_dx, missed, rec)
+  sim_mort_detail(
+    sim_detail(dx, recalls, conf_tests, false_dx, missed, rec),
+    mort,
+    dbg,
+    dhcc
+  )
 }
 
 #' Stochastic analogue of screen_cohort_due_mat() (one cohort).
@@ -269,7 +342,26 @@ simulate_cohort_due <- function(
   dx <- recalls <- rec <- rep(0, 7)
   scans <- conf_tests <- false_dx <- 0
   missed <- rep(0, 5)
+  mort <- sim_mort_params(params)
+  dbg <- dhcc <- rep(0, 7)
   for (i in 1:t) {
+    if (!is.null(mort)) {
+      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      for (k in seq_len(m)) {
+        d <- sim_mort_step(slots[[k]], mort)
+        slots[[k]] <- d$vec
+        dx[7] <- dx[7] + sum(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+      if (conf_on && delay == 1) {
+        d <- sim_mort_step(rec, mort)
+        rec <- d$vec
+        dx[7] <- dx[7] + sum(d$hcc)
+        dbg <- dbg + d$bg
+        dhcc <- dhcc + d$hcc
+      }
+    }
     for (k in seq_len(m)) {
       vec <- slots[[k]]
       move <- rbinom(6, vec[1:6], p_move)
@@ -326,7 +418,8 @@ simulate_cohort_due <- function(
   if (!conf_on) {
     conf_tests <- sum(recalls)
   }
-  c(sim_detail(dx, recalls, conf_tests, false_dx, missed, rec), list(scans = scans))
+  res <- sim_detail(dx, recalls, conf_tests, false_dx, missed, rec)
+  sim_mort_detail(c(res, list(scans = scans)), mort, dbg, dhcc)
 }
 
 #' Stochastic analogue of screen_by_adherence().
