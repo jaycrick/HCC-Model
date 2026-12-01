@@ -95,3 +95,41 @@ All variants except `withcovid` are built on the pre-COVID base cohort.
   A tie between death and diagnosis is treated as an HCC end.
 - `noshift`: no shift rule. Scans are converted to integer months, then a scan less than 6 months after the previous kept scan is ignored: it neither counts nor resets the clock (`drop_in_gap`), and the end is not moved.
 - `floor`: as the base, but month = floor(days / 30.4375) before the same integer rule.
+
+## Stage-at-diagnosis targets (stage_mix_targets.csv)
+
+One row per (dataset, group, stage category).
+Columns:
+
+- `dataset`, `group`: source (author-year) and group (S = surveillance, NS = non-surveillance, or the adherence group).
+- `stage_set`: the collapsing used for the group (`0/A/B/C/D`, `0AB/CD`, `0A/rest`, `0A/B/C/D`).
+- `stage`: category label within the set.
+- `count`: people in that category.
+- `n`: group total (the same on every row of the group; counts sum to n).
+- `regime`, `modality`: see below.
+- `use`: `fit` or `validate`.
+- `weight`: likelihood weight (1 unless stated).
+- `target_ids`: semicolon-separated ids from `literature/calibration_targets.csv`.
+- `note`: reconstruction, bias and provenance notes.
+
+Regimes (how the group's attendance is modelled):
+
+- `none`: attendance q = 0 (symptomatic or incidental detection only).
+- `consistent6`: attends every 6-monthly scan (q = 1 in the due engine, interval 6).
+- `programme`: the fitted Att_Med and Att_High classes, renormalised by Pi_Med and Pi_High.
+  Uncertain: the external programmes' adherence is unknown.
+- `mixedNS`: a share s = 0.2 follows the programme regime and 1 - s follows `none`.
+  Uncertain (sensitivity 0 to 0.4), because non-surveillance groups mix never and inconsistently screened people (plan F1).
+
+Modality: `US`, or `US_AFP` with Sens_X,AFP = 1 - (1 - Sens_X)(1 - a), a = 1 - 0.37/0.53 = 0.302, so that the pooled early-stage US sensitivity 0.47 (TZA18-sensEarly) becomes the US + AFP value 0.63 (TZA18-sensUSAFP).
+inferred: a is our own derivation. Tzartzeva pools the two figures over partly different studies (not paired comparisons), so a is uncertain; a = 0 (no AFP gain) is the sensitivity bound.
+
+Huang counts are rebuilt from the rounded percentages (22/59/8/6/5 and 6/41/24/18/11) by largest-remainder (Hamilton) rounding to n: floor each n*p, then give the remaining units to the largest fractional parts.
+
+Bias notes (F10):
+
+- Non-surveillance groups include non-cirrhotic people and undiagnosed cirrhosis, which likely biases Sym_X low.
+- Hong has no BCLC 0 category, so stage 0 sits in A/B.
+
+Use (F9): Huang, Hong and Cheng (HCV only, down-weighted to 0.5; thesis, US + AFP, liberal D staging) are fitted.
+Lim 2025 (Asia-Pacific, mixed aetiology, only the 0/A share reported), Haq 2021 (UK) and Hui 2024 (single network, high uptake) are held out for validation.

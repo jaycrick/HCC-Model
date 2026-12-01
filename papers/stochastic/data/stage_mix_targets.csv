@@ -1,0 +1,38 @@
+dataset,group,stage_set,stage,count,n,regime,modality,use,weight,target_ids,note
+Huang 2018,S,0/A/B/C/D,0,28,128,consistent6,US,fit,1,HUA18-S-0,"Consistent 6-monthly US for at least 1 y, US only. Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n."
+Huang 2018,S,0/A/B/C/D,A,76,128,consistent6,US,fit,1,HUA18-S-A,"Consistent 6-monthly US for at least 1 y, US only. Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n."
+Huang 2018,S,0/A/B/C/D,B,10,128,consistent6,US,fit,1,HUA18-S-B,"Consistent 6-monthly US for at least 1 y, US only. Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n."
+Huang 2018,S,0/A/B/C/D,C,8,128,consistent6,US,fit,1,HUA18-S-C,"Consistent 6-monthly US for at least 1 y, US only. Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n."
+Huang 2018,S,0/A/B/C/D,D,6,128,consistent6,US,fit,1,HUA18-S-D,"Consistent 6-monthly US for at least 1 y, US only. Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n."
+Huang 2018,NS,0/A/B/C/D,0,8,142,mixedNS,US,fit,1,HUA18-NS-0,"Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n. Bias: 16% non-cirrhotic and 47% with no prior liver diagnosis (HUA18-noDxNS), which likely biases Sym_X low."
+Huang 2018,NS,0/A/B/C/D,A,58,142,mixedNS,US,fit,1,HUA18-NS-A,"Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n. Bias: 16% non-cirrhotic and 47% with no prior liver diagnosis (HUA18-noDxNS), which likely biases Sym_X low."
+Huang 2018,NS,0/A/B/C/D,B,34,142,mixedNS,US,fit,1,HUA18-NS-B,"Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n. Bias: 16% non-cirrhotic and 47% with no prior liver diagnosis (HUA18-noDxNS), which likely biases Sym_X low."
+Huang 2018,NS,0/A/B/C/D,C,26,142,mixedNS,US,fit,1,HUA18-NS-C,"Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n. Bias: 16% non-cirrhotic and 47% with no prior liver diagnosis (HUA18-noDxNS), which likely biases Sym_X low."
+Huang 2018,NS,0/A/B/C/D,D,16,142,mixedNS,US,fit,1,HUA18-NS-D,"Counts rebuilt from rounded percentages by largest-remainder (Hamilton) rounding to n. Bias: 16% non-cirrhotic and 47% with no prior liver diagnosis (HUA18-noDxNS), which likely biases Sym_X low."
+Hong 2018,S,0AB/CD,0AB,75,110,programme,US,fit,1,HON18-AB-s;HON18-surv,"6-12-monthly US +/- AFP programme. Hong has no BCLC 0 category, so stage 0 is in A/B."
+Hong 2018,S,0AB/CD,CD,35,110,programme,US,fit,1,HON18-CD-s;HON18-surv,"6-12-monthly US +/- AFP programme. Hong has no BCLC 0 category, so stage 0 is in A/B."
+Hong 2018,NS,0AB/CD,0AB,52,156,mixedNS,US,fit,1,HON18-AB-ns52;HON18-nsstaged,"52/156 basis per audit H2 (paper 2); replaces paper 1 analytic pr_d_alpha term in S6. Hong has no BCLC 0 category, so stage 0 is in A/B."
+Hong 2018,NS,0AB/CD,CD,104,156,mixedNS,US,fit,1,HON18-CD-ns;HON18-nsstaged,"52/156 basis per audit H2 (paper 2); replaces paper 1 analytic pr_d_alpha term in S6. Hong has no BCLC 0 category, so stage 0 is in A/B."
+Cheng 2018 thesis,S_HCV,0/A/B/C/D,0,5,65,consistent6,US_AFP,fit,0.5,CHE18-SHCV-0,"Thesis, not peer reviewed; liberal D staging (D 20%); US + AFP; down-weighted (plan F9). Plan allows B/C/D merged instead; the 5 categories are kept in this pass."
+Cheng 2018 thesis,S_HCV,0/A/B/C/D,A,33,65,consistent6,US_AFP,fit,0.5,CHE18-SHCV-A,"Thesis, not peer reviewed; liberal D staging (D 20%); US + AFP; down-weighted (plan F9). Plan allows B/C/D merged instead; the 5 categories are kept in this pass."
+Cheng 2018 thesis,S_HCV,0/A/B/C/D,B,10,65,consistent6,US_AFP,fit,0.5,CHE18-SHCV-B,"Thesis, not peer reviewed; liberal D staging (D 20%); US + AFP; down-weighted (plan F9). Plan allows B/C/D merged instead; the 5 categories are kept in this pass."
+Cheng 2018 thesis,S_HCV,0/A/B/C/D,C,4,65,consistent6,US_AFP,fit,0.5,CHE18-SHCV-C,"Thesis, not peer reviewed; liberal D staging (D 20%); US + AFP; down-weighted (plan F9). Plan allows B/C/D merged instead; the 5 categories are kept in this pass."
+Cheng 2018 thesis,S_HCV,0/A/B/C/D,D,13,65,consistent6,US_AFP,fit,0.5,CHE18-SHCV-D,"Thesis, not peer reviewed; liberal D staging (D 20%); US + AFP; down-weighted (plan F9). Plan allows B/C/D merged instead; the 5 categories are kept in this pass."
+Lim 2025,S,0A/rest,0A,428,550,programme,US,validate,1,LIM25-early-S,Denominator derived from the percentage: 428/550 = 0.778.
+Lim 2025,S,0A/rest,rest,122,550,programme,US,validate,1,LIM25-early-S,Denominator derived from the percentage: 428/550 = 0.778.
+Lim 2025,NS,0A/rest,0A,52,136,mixedNS,US,validate,1,LIM25-early-NS,Denominator derived from the percentage: 52/136 = 0.382.
+Lim 2025,NS,0A/rest,rest,84,136,mixedNS,US,validate,1,LIM25-early-NS,Denominator derived from the percentage: 52/136 = 0.382.
+Haq 2021,adherent,0A/B/C/D,0A,159,302,consistent6,US,validate,1,HAQ21-stage-adh-0A;HAQ21-adhRate,UK. US within 9 months before diagnosis.
+Haq 2021,adherent,0A/B/C/D,B,68,302,consistent6,US,validate,1,HAQ21-stage-adh-B;HAQ21-adhRate,UK. US within 9 months before diagnosis.
+Haq 2021,adherent,0A/B/C/D,C,52,302,consistent6,US,validate,1,HAQ21-stage-adh-C;HAQ21-adhRate,UK. US within 9 months before diagnosis.
+Haq 2021,adherent,0A/B/C/D,D,23,302,consistent6,US,validate,1,HAQ21-stage-adh-D;HAQ21-adhRate,UK. US within 9 months before diagnosis.
+Haq 2021,lapsed,0A/B/C/D,0A,15,92,mixedNS,US,validate,1,HAQ21-stage-notadh-0A,UK. Enrolled but not adherent (lapsed).
+Haq 2021,lapsed,0A/B/C/D,B,31,92,mixedNS,US,validate,1,HAQ21-stage-notadh-B,UK. Enrolled but not adherent (lapsed).
+Haq 2021,lapsed,0A/B/C/D,C,28,92,mixedNS,US,validate,1,HAQ21-stage-notadh-C,UK. Enrolled but not adherent (lapsed).
+Haq 2021,lapsed,0A/B/C/D,D,18,92,mixedNS,US,validate,1,HAQ21-stage-notadh-D,UK. Enrolled but not adherent (lapsed).
+Haq 2021,never_enrolled,0A/B/C/D,0A,78,591,none,US,validate,1,HAQ21-stage-none-0A,UK. 24% non-cirrhotic (HAQ21-noCirr-none).
+Haq 2021,never_enrolled,0A/B/C/D,B,128,591,none,US,validate,1,HAQ21-stage-none-B,UK. 24% non-cirrhotic (HAQ21-noCirr-none).
+Haq 2021,never_enrolled,0A/B/C/D,C,234,591,none,US,validate,1,HAQ21-stage-none-C,UK. 24% non-cirrhotic (HAQ21-noCirr-none).
+Haq 2021,never_enrolled,0A/B/C/D,D,151,591,none,US,validate,1,HAQ21-stage-none-D,UK. 24% non-cirrhotic (HAQ21-noCirr-none).
+Hui 2024,cirrhotic,0A/rest,0A,15,21,programme,US,validate,1,HUI24-earlyC;HUI24-hccC,"Cirrhotic subgroup; PTUDS 78-81% (HUI24-ptuds, HUI24-ptudsC). Card confirms 15/21 early."
+Hui 2024,cirrhotic,0A/rest,rest,6,21,programme,US,validate,1,HUI24-earlyC;HUI24-hccC,"Cirrhotic subgroup; PTUDS 78-81% (HUI24-ptuds, HUI24-ptudsC). Card confirms 15/21 early."
