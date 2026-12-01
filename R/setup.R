@@ -87,6 +87,16 @@ CONF_DEFAULTS <- as.list(c(
   setNames(rep(1, length(STAGE_CONF_NAMES)), STAGE_CONF_NAMES)
 ))
 
+# Tumour growth types of paper 2 (Fast / Intermediate / Slow); all optional.
+# Pi_* are the shares of types at HCC onset (sum 1); Theta_Fast and Theta_Slow
+# scale the stage progression rates p_0..p_C (Theta_Int = 1 is the reference
+# type and is implied). Absent names mean one homogeneous type (paper 1).
+# Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+TYPE_IDS <- c("Fast", "Int", "Slow")
+TYPE_PI_NAMES <- paste0("Pi_", TYPE_IDS)
+TYPE_THETA_NAMES <- c("Theta_Fast", "Theta_Slow")
+TYPE_NAMES <- c(TYPE_PI_NAMES, TYPE_THETA_NAMES)
+
 # ----- Default parameters (point estimates) -----------------------------------
 
 #' Read a Parameters CSV into a named list.

@@ -49,6 +49,50 @@ sim_detail <- function(dx, recalls, conf_tests, false_dx, missed, rec) {
   )
 }
 
+#' Sum the outputs of several stochastic runs.
+#'
+#' Ref: none (helper for the simulators).
+#'
+#' @param runs    List of run results (vectors, or lists if `detail`).
+#' @param detail  Whether the runs are detail lists.
+#' @return A vector, or a list summed element by element.
+sum_runs <- function(runs, detail) {
+  if (!detail) {
+    return(rowSums(do.call(cbind, runs)))
+  }
+  nms <- names(runs[[1]])
+  setNames(lapply(nms, function(k) Reduce(`+`, lapply(runs, `[[`, k))), nms)
+}
+
+#' Stochastic growth-type mixture: split the cohort by type and sum the runs.
+#'
+#' The starting (Cirrhosis) cohort is split multinomially by Pi_k and each type
+#' sub-cohort is simulated with p_0..p_C scaled (`scale_type_p()`) and the type
+#' parameters removed. This is the stochastic counterpart of `mix_types_mat()`:
+#' assigning the type at onset or at month 0 is equivalent because Cirrhosis
+#' dynamics do not depend on it. Called only when types are active, so no extra
+#' random numbers are drawn otherwise.
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @param types   List from `types_params()` (scalars).
+#' @param params  Named parameter list.
+#' @param n       Cohort size.
+#' @param detail  Whether `run` returns a detail list.
+#' @param run     `function(params, n)` running one type sub-cohort.
+#' @return Summed outputs, as `sum_runs()`.
+sim_mix_types <- function(types, params, n, detail, run) {
+  n_type <- as.vector(rmultinom(1, n, unlist(types$pi)))
+  sub <- params[setdiff(names(params), TYPE_NAMES)]
+  runs <- mapply(
+    function(nk, th) run(scale_type_p(sub, th), nk),
+    n_type,
+    types$theta,
+    SIMPLIFY = FALSE
+  )
+  sum_runs(runs, detail)
+}
+
 #' Stochastic analogue of screen_cohort().
 #'
 #' Ref: Cumming 2024, Fig. 1 (same monthly sequence as `screen_cohort()`;
@@ -73,6 +117,12 @@ simulate_cohort <- function(
   detail = FALSE
 ) {
   params <- modify_params(params, list(...))
+  types <- types_params(params)
+  if (!is.null(types)) {
+    return(sim_mix_types(types, params, n, detail, function(pr, nk) {
+      simulate_cohort(Pr_Att, n = nk, t = t, m = m, params = pr, detail = detail)
+    }))
+  }
   conf <- conf_params(params)
   conf_on <- !conf_is_default(conf)
   delay <- conf$Conf_delay
@@ -186,6 +236,20 @@ simulate_cohort_due <- function(
 ) {
   init <- match.arg(init)
   params <- modify_params(params, list(...))
+  types <- types_params(params)
+  if (!is.null(types)) {
+    return(sim_mix_types(types, params, n, detail, function(pr, nk) {
+      simulate_cohort_due(
+        q,
+        n = nk,
+        t = t,
+        m = m,
+        params = pr,
+        init = init,
+        detail = detail
+      )
+    }))
+  }
   conf <- conf_params(params)
   conf_on <- !conf_is_default(conf)
   delay <- conf$Conf_delay
@@ -337,9 +401,5 @@ simulate_by_adherence <- function(
       SIMPLIFY = FALSE
     )
   }
-  if (!detail) {
-    return(rowSums(do.call(cbind, runs)))
-  }
-  nms <- names(runs[[1]])
-  setNames(lapply(nms, function(k) Reduce(`+`, lapply(runs, `[[`, k))), nms)
+  sum_runs(runs, detail)
 }

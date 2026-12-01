@@ -28,7 +28,8 @@ SYM_B_RATIO <- 8
 #' baseline (finding C2).
 #'
 #' The optional confirmatory-test parameters (`CONF_NAMES`, paper 2) are always
-#' accepted, also when `params` does not contain them (paper 1's CSV does not).
+#' accepted, also when `params` does not contain them (paper 1's CSV does not);
+#' likewise the growth-type parameters (`TYPE_NAMES`).
 #'
 #' Ref: none (code safeguard, not part of the publication's model).
 #'
@@ -43,7 +44,7 @@ modify_params <- function(params, overrides) {
   if (is.null(nms) || any(nms == "")) {
     stop("unnamed parameter override(s); all overrides must be named")
   }
-  unknown <- setdiff(nms, c(names(params), CONF_NAMES))
+  unknown <- setdiff(nms, c(names(params), CONF_NAMES, TYPE_NAMES))
   if (length(unknown) > 0) {
     stop("unknown parameter(s): ", paste(unknown, collapse = ", "))
   }
@@ -160,6 +161,87 @@ conf_params <- function(params) {
   out
 }
 
+#' Growth-type parameters of `params`, or NULL when types are inactive.
+#'
+#' Types are inactive (NULL) when none of `TYPE_NAMES` is in `params`, or when
+#' `Pi_Int` is 1 for every cohort (one homogeneous reference type), so the
+#' engines then take their original code path. Otherwise all five names are
+#' required and the shares must sum to 1 (tolerance 1e-8).
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @param params  Named parameter list (elements of length 1 or N).
+#' @return NULL, or list(pi = list of 3 shares Fast, Int, Slow; theta = list of
+#'   3 rate multipliers, with Int = 1).
+types_params <- function(params) {
+  have <- intersect(TYPE_NAMES, names(params))
+  if (length(have) == 0) {
+    return(NULL)
+  }
+  miss <- setdiff(TYPE_NAMES, have)
+  if (length(miss) > 0) {
+    stop("growth types require parameter(s): ", paste(miss, collapse = ", "))
+  }
+  if (all(params$Pi_Int == 1)) {
+    return(NULL)
+  }
+  pi <- unname(lapply(params[TYPE_PI_NAMES], identity))
+  if (any(abs(Reduce(`+`, pi) - 1) > 1e-8)) {
+    stop("Pi_Fast + Pi_Int + Pi_Slow must equal 1 (tolerance 1e-8)")
+  }
+  list(pi = pi, theta = list(params$Theta_Fast, 1, params$Theta_Slow))
+}
+
+#' Scale the stage progression probabilities p_0..p_C for one growth type.
+#'
+#' p_X,k = 1 - (1 - p_X)^theta_k (rate multiplied by theta_k); p_D is driven by
+#' liver function and is not scaled. `theta == 1` leaves p unchanged exactly.
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @param params  Named parameter list.
+#' @param theta   Rate multiplier (length 1 or length of the parameters).
+#' @return `params` with p_0..p_C scaled.
+scale_type_p <- function(params, theta) {
+  for (nm in STAGE_P_NAMES[1:4]) {
+    p <- params[[nm]]
+    params[[nm]] <- ifelse(theta == 1, p, 1 - (1 - p)^theta)
+  }
+  params
+}
+
+#' Run a deterministic engine with the growth-type mixture.
+#'
+#' People do not interact, so the mixture is the Pi-weighted sum of per-type
+#' cohorts. Each of the N input rows becomes 3 rows (Fast, Int, Slow) with
+#' p_0..p_C scaled and `n` multiplied by Pi_k; the engine runs once on 3N rows
+#' and the type rows are summed back for every output element. The type is
+#' drawn at HCC onset and fixed, but people in Cirrhosis have no type yet and
+#' Cirrhosis dynamics do not depend on it, so splitting the starting Cirrhosis
+#' cohort by Pi_k at month 0 is exactly equivalent (independent assignment).
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @param types   List from `types_params()`.
+#' @param engine  `function(x, params, n, conf)` returning the engine's list.
+#' @param x       Attendance argument (`Pr_Att` or `q`), length 1 or N.
+#' @param params  Named parameter list.
+#' @param n       Cohort sizes.
+#' @param conf    List from `conf_params()`.
+#' @param N       Number of input rows.
+#' @return The engine's list with every element summed over the types.
+mix_types_mat <- function(types, engine, x, params, n, conf, N) {
+  rep3 <- function(v) rep(rep_len(v, N), 3)
+  stacked <- lapply(params, rep3)
+  theta <- unlist(lapply(types$theta, rep_len, N))
+  stacked <- scale_type_p(stacked, theta)
+  n_type <- unlist(lapply(types$pi, function(p) rep_len(n, N) * rep_len(p, N)))
+  conf3 <- lapply(conf, rep3)
+  res <- engine(rep3(x), stacked, n_type, conf3)
+  rows <- split(seq_len(3 * N), rep(1:3, each = N))
+  lapply(res, sum_groups, rows = rows)
+}
+
 #' Are all confirmatory-test parameters at their defaults?
 #'
 #' TRUE means every positive ultrasound is a diagnosis in the same month, which
@@ -267,7 +349,7 @@ conf_result <- function(res, recalls, conf_tests, false_dx, missed, rec) {
 #'   0-D) and `in_recall` (N x 7, still in Recall at month `t`). Then
 #'   `sum(dx) + sum(undiagnosed) + sum(in_recall) + sum(false_dx)` equals the
 #'   total cohort size.
-screen_cohort_mat <- function(Pr_Att, params, n, t, m, conf = conf_params(params)) {
+screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
   N <- n_cohorts(params, Pr_Att, n)
   # Ref: Cumming 2024, Fig. 1 (arrow probabilities; p_HCC is annual)
   p <- cbind(
@@ -311,6 +393,33 @@ screen_cohort_mat <- function(Pr_Att, params, n, t, m, conf = conf_params(params
     numeric(N),
     matrix(0, N, 5),
     matrix(0, N, 7)
+  )
+}
+
+#' Scheduled-surveillance engine, with the growth-type mixture when active.
+#'
+#' Entry point of the scheduled engine; see `screen_cohort_core_mat()` for the
+#' arguments and the return value. With growth types (`types_params()` not NULL)
+#' the result is the Pi-weighted sum over the types (`mix_types_mat()`);
+#' otherwise the original engine runs unchanged.
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @inheritParams screen_cohort_core_mat
+#' @return As `screen_cohort_core_mat()`.
+screen_cohort_mat <- function(Pr_Att, params, n, t, m, conf = conf_params(params)) {
+  types <- types_params(params)
+  if (is.null(types)) {
+    return(screen_cohort_core_mat(Pr_Att, params, n, t, m, conf))
+  }
+  mix_types_mat(
+    types,
+    function(x, pr, nn, cf) screen_cohort_core_mat(x, pr, nn, t, m, cf),
+    Pr_Att,
+    params,
+    n,
+    conf,
+    n_cohorts(params, Pr_Att, n)
   )
 }
 
@@ -455,16 +564,7 @@ screen_cohort_conf_mat <- function(
 #'   attenders included) and the confirmatory-step counts `recalls`,
 #'   `fp_recalls`, `conf_tests`, `false_dx`, `missed_at_conf`, `in_recall` as
 #'   in `screen_cohort_mat()`.
-screen_cohort_due_mat <- function(
-  q,
-  params,
-  n,
-  t,
-  m,
-  init = c("due", "gap"),
-  conf = conf_params(params)
-) {
-  init <- match.arg(init)
+screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
   N <- n_cohorts(params, q, n)
   p <- cbind(
     annual_to_monthly(rep_len(params$p_HCC, N)),
@@ -511,6 +611,40 @@ screen_cohort_due_mat <- function(
     numeric(N),
     matrix(0, N, 5),
     matrix(0, N, 7)
+  )
+}
+
+#' Due-until-attend engine, with the growth-type mixture when active.
+#'
+#' Entry point of the due engine; see `screen_cohort_due_core_mat()` for the
+#' arguments and the return value. Growth types as in `screen_cohort_mat()`.
+#'
+#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#'
+#' @inheritParams screen_cohort_due_core_mat
+#' @return As `screen_cohort_due_core_mat()`.
+screen_cohort_due_mat <- function(
+  q,
+  params,
+  n,
+  t,
+  m,
+  init = c("due", "gap"),
+  conf = conf_params(params)
+) {
+  init <- match.arg(init)
+  types <- types_params(params)
+  if (is.null(types)) {
+    return(screen_cohort_due_core_mat(q, params, n, t, m, init, conf))
+  }
+  mix_types_mat(
+    types,
+    function(x, pr, nn, cf) screen_cohort_due_core_mat(x, pr, nn, t, m, init, cf),
+    q,
+    params,
+    n,
+    conf,
+    n_cohorts(params, q, n)
   )
 }
 
