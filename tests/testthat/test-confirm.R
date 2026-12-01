@@ -370,3 +370,166 @@ for (adh in c("scheduled", "due")) {
     })
   }
 }
+
+# ----- Geometric work-up time (Conf_p, plan NH-v1 S4) --------------------------
+
+test_that("Conf_p = 1 equals absent Conf_p; invalid values are errors", {
+  base <- conf_pars(Spec_US = 0.9, Sens_Conf_0 = 0.7, Conf_delay = 1)
+  one <- modify_params(base, list(Conf_p = 1))
+  for (f in list(function(p) screen_cohort_mat(0.6, p, 100, 60, 6), function(p) {
+    screen_cohort_due_mat(0.3, p, 100, 60, 6, "due")
+  })) {
+    expect_identical(f(one), f(base))
+  }
+  set.seed(3)
+  a <- simulate_by_adherence(n = 300, t = 60, params = base, detail = TRUE)
+  set.seed(3)
+  b <- simulate_by_adherence(n = 300, t = 60, params = one, detail = TRUE)
+  expect_identical(a, b)
+  # all-default conf params (Conf_p = 1 included) keep the original path
+  expect_true(conf_is_default(conf_params(modify_params(params_def, list(Conf_p = 1)))))
+  expect_false(conf_is_default(conf_params(list(Conf_delay = 1, Conf_p = 0.5))))
+  expect_error(conf_is_default(conf_params(list(Conf_delay = 1, Conf_p = 0))), "Conf_p")
+  expect_error(
+    conf_is_default(conf_params(list(Conf_delay = 1, Conf_p = 1.2))),
+    "Conf_p"
+  )
+  expect_error(
+    conf_is_default(conf_params(list(Conf_delay = 0, Conf_p = 0.5))),
+    "Conf_delay = 0"
+  )
+  expect_error(
+    screen_cohort_mat(0.6, conf_pars(Conf_delay = 0, Conf_p = 0.36), 100, 60, 6),
+    "Conf_delay = 0"
+  )
+  expect_error(
+    simulate_cohort(0.6, params = conf_pars(Conf_delay = 0, Conf_p = 0.36)),
+    "Conf_delay = 0"
+  )
+})
+
+test_that("mean months in Recall equal 1 / Conf_p (no progression, no symptoms)", {
+  # Everyone becomes Stage 0 in month 1 (p_HCC = 1), is scanned and recalled
+  # in month 1 (m = 1, full attendance, Sens_0 = 1), and nobody progresses,
+  # presents or dies. Person-months in Recall at month ends = 1 / Conf_p.
+  still <- list(
+    p_HCC = 1,
+    p_0 = 0,
+    p_A = 0,
+    p_B = 0,
+    p_C = 0,
+    p_D = 0,
+    Sym_0 = 0,
+    Sens_0 = 1,
+    Sens_Conf_0 = 1,
+    Conf_delay = 1
+  )
+  n <- 1000
+  t <- 300
+  for (cp in c(1, 0.5, 0.36)) {
+    pars <- modify_params(conf_pars(), c(still, list(Conf_p = cp)))
+    rec_months <- function(f) {
+      sum(vapply(1:t, function(k) sum(f(k)$in_recall), numeric(1))) / n
+    }
+    expect_equal(
+      rec_months(function(k) screen_cohort_mat(1, pars, n, k, 1)),
+      1 / cp,
+      tolerance = 1e-6
+    )
+    # due engine: one slot (m = 1), q = 1
+    res <- screen_cohort_due_mat(1, pars, n, t, 1, "due")
+    expect_equal(sum(res$conf_tests), n, tolerance = 1e-6)
+    expect_equal(sum(res$dx[, 2]), n, tolerance = 1e-6)
+    expect_equal(sum(res$in_recall), 0, tolerance = 1e-6)
+    expect_equal(
+      sum(vapply(
+        1:t,
+        function(k) {
+          sum(screen_cohort_due_mat(1, pars, n, k, 1, "due")$in_recall)
+        },
+        numeric(1)
+      )) /
+        n,
+      1 / cp,
+      tolerance = 1e-6
+    )
+  }
+})
+
+test_that("Conf_p < 1: people conserved, deaths and types on or off", {
+  set.seed(8)
+  n <- 100
+  deaths <- list(Mu_bg = 0.004, Mu_0 = 0.005, Mu_A = 0.01, Mu_B = 0.02, Mu_C = 0.03)
+  types <- list(
+    Pi_Fast = 0.3495,
+    Pi_Int = 0.2742,
+    Pi_Slow = 0.3763,
+    Theta_Fast = 3,
+    Theta_Slow = 0.5
+  )
+  for (with_types in c(FALSE, TRUE)) {
+    for (mort in c(FALSE, TRUE)) {
+      pars <- modify_params(random_conf(6, 1), list(Conf_p = runif(6, 0.2, 0.9)))
+      if (mort) {
+        pars <- modify_params(pars, deaths)
+      }
+      if (with_types) {
+        pars <- c(pars, types)
+      }
+      dead <- function(res) if (mort) rowSums(res$deaths_bg) else 0
+      if (!with_types) {
+        for (res in list(
+          screen_cohort_mat(0.6, pars, n, 96, 6),
+          screen_cohort_due_mat(0.3, pars, n, 96, 6, "gap")
+        )) {
+          left <- rowSums(res$dx) +
+            rowSums(res$undiagnosed) +
+            rowSums(res$in_recall) +
+            res$false_dx +
+            dead(res)
+          expect_equal(unname(left), rep(n, 6), tolerance = 1e-9)
+          expect_gt(sum(res$in_recall), 0)
+        }
+      }
+      for (adh in c("scheduled", "due")) {
+        # detail output has no `undiagnosed`: the rest is still undiagnosed
+        r <- screen_by_adherence_mat(pars, n, 96, 6, adh, detail = TRUE)
+        expect_lt(sum(r$dx) + sum(r$in_recall) + sum(r$false_dx) + sum(dead(r)), 6 * n)
+        expect_gt(sum(r$in_recall), 0)
+      }
+    }
+  }
+})
+
+test_that("stochastic mean matches deterministic at Conf_p = 0.36", {
+  n <- 1000
+  n_sim <- 300
+  for (adh in c("scheduled", "due")) {
+    pars <- conf_pars(
+      Spec_US = 0.9,
+      Spec_Conf = 0.9,
+      Sens_Conf_0 = 0.7,
+      Conf_delay = 1,
+      Conf_p = 0.36
+    )
+    set.seed(20261201)
+    runs <- replicate(
+      n_sim,
+      simulate_by_adherence(
+        n = n,
+        t = 60,
+        params = pars,
+        adherence = adh,
+        detail = TRUE
+      ),
+      simplify = FALSE
+    )
+    det <- screen_by_adherence_mat(pars, n, 60, 6, adh, detail = TRUE)
+    for (nm in c("dx", "in_recall")) {
+      sims <- t(vapply(runs, function(r) r[[nm]], numeric(ncol(det[[nm]]))))
+      compare_mean(sims, as.numeric(det[[nm]]), nm)
+    }
+    sims <- matrix(vapply(runs, function(r) r$conf_tests, numeric(1)), ncol = 1)
+    compare_mean(sims, as.numeric(det$conf_tests), "conf_tests")
+  }
+})

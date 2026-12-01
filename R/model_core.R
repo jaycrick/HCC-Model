@@ -146,7 +146,7 @@ n_cohorts <- function(params, ...) {
 
 #' Confirmatory-test parameters of `params`, with defaults for absent names.
 #'
-#' Returns all of `CONF_NAMES` (Spec_US, Spec_Conf, Conf_delay, Sens_Conf_0..D).
+#' Returns all of `CONF_NAMES` (Spec_US, Spec_Conf, Conf_delay, Conf_p, Sens_Conf_0..D).
 #' Names missing from `params` (paper 1) take `CONF_DEFAULTS`, which reproduce
 #' the model without a work-up step. Adherence parameters are not touched; see
 #' `due_class_params()` for those.
@@ -323,7 +323,10 @@ mort_result <- function(res, mort, bg, hcc) {
 #'
 #' TRUE means every positive ultrasound is a diagnosis in the same month, which
 #' is the model of paper 1; the engines then take their original code path. Also
-#' checks that `Conf_delay` is 0 or 1 and the same for all N cohorts.
+#' checks that `Conf_delay` is 0 or 1 and the same for all N cohorts, that
+#' `0 < Conf_p <= 1` and that `Conf_p = 1` when `Conf_delay = 0` (the test is
+#' then immediate). `Conf_p` is the monthly probability that a person in Recall
+#' has the confirmatory test (geometric wait; plan NH-v1 S4).
 #'
 #' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
 #'
@@ -333,6 +336,13 @@ conf_is_default <- function(conf) {
   delay <- unique(conf$Conf_delay)
   if (length(delay) != 1 || !(delay %in% c(0, 1))) {
     stop("Conf_delay must be 0 or 1, the same for every cohort")
+  }
+  cp <- as.numeric(conf$Conf_p)
+  if (anyNA(cp) || any(cp <= 0) || any(cp > 1)) {
+    stop("Conf_p must satisfy 0 < Conf_p <= 1")
+  }
+  if (delay == 0 && any(cp != 1)) {
+    stop("Conf_p must be 1 when Conf_delay = 0 (the test is immediate)")
   }
   identical(
     lapply(conf, function(x) unique(as.numeric(x))),
@@ -562,6 +572,7 @@ screen_cohort_conf_mat <- function(
   attend <- matrix(rep_len(Pr_Att, N), N, 7)
   sens <- cbind(0, param_matrix(conf, STAGE_CONF_NAMES, N), 0)
   spec <- rep_len(conf$Spec_Conf, N)
+  cp <- rep_len(conf$Conf_p, N)
   Dx <- recalls <- rec <- matrix(0, N, 7)
   conf_tests <- false_dx <- numeric(N)
   missed <- matrix(0, N, 5)
@@ -592,13 +603,15 @@ screen_cohort_conf_mat <- function(
       sym <- rec * sym_prob
       Dx <- Dx + sym
       rec <- rec - sym
-      w <- conf_workup(rec, sens, spec)
+      # Conf_p of Recall is tested; the rest waits (geometric time in Recall)
+      tested <- rec * cp
+      rec <- rec - tested
+      w <- conf_workup(tested, sens, spec)
       Dx <- Dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + rowSums(rec)
+      conf_tests <- conf_tests + rowSums(tested)
       held <- w$back
-      rec <- matrix(0, N, 7)
     }
     if (i %% m == 0) {
       pos <- (vec * attend) * pos_prob
@@ -611,7 +624,7 @@ screen_cohort_conf_mat <- function(
         conf_tests <- conf_tests + rowSums(pos)
         vec <- vec - pos + w$back
       } else {
-        rec <- pos
+        rec <- rec + pos
         vec <- vec - pos
       }
     }
@@ -825,6 +838,7 @@ screen_cohort_due_conf_mat <- function(
   pos_prob <- cbind(1 - rep_len(conf$Spec_US, N), US_probs[, 2:6, drop = FALSE], 0)
   sens <- cbind(0, param_matrix(conf, STAGE_CONF_NAMES, N), 0)
   spec <- rep_len(conf$Spec_Conf, N)
+  cp <- rep_len(conf$Conf_p, N)
   Dx <- recalls <- rec <- matrix(0, N, 7)
   scans <- conf_tests <- false_dx <- numeric(N)
   missed <- matrix(0, N, 5)
@@ -859,13 +873,15 @@ screen_cohort_due_conf_mat <- function(
       sym <- rec * sym_prob
       Dx <- Dx + sym
       rec <- rec - sym
-      w <- conf_workup(rec, sens, spec)
+      # Conf_p of Recall is tested; the rest waits (geometric time in Recall)
+      tested <- rec * cp
+      rec <- rec - tested
+      w <- conf_workup(tested, sens, spec)
       Dx <- Dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + rowSums(rec)
+      conf_tests <- conf_tests + rowSums(tested)
       back <- w$back
-      rec <- matrix(0, N, 7)
     }
     due <- slots[[m]]
     att <- due * qv
@@ -880,7 +896,7 @@ screen_cohort_due_conf_mat <- function(
       conf_tests <- conf_tests + rowSums(pos)
       back <- back + (att - pos + w$back)
     } else {
-      rec <- pos
+      rec <- rec + pos
       back <- back + (att - pos)
     }
     new <- replicate(m, matrix(0, N, 7), simplify = FALSE)

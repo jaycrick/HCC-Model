@@ -78,12 +78,13 @@ ADH_ATT_NAMES <- paste0("Att_", ADH_IDS)
 # Parameters.csv has none of them.
 # Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
 STAGE_CONF_NAMES <- paste0("Sens_Conf_", STAGE_IDS) # confirmatory sensitivity
-CONF_SCALAR_NAMES <- c("Spec_US", "Spec_Conf", "Conf_delay")
+CONF_SCALAR_NAMES <- c("Spec_US", "Spec_Conf", "Conf_delay", "Conf_p")
 CONF_NAMES <- c(CONF_SCALAR_NAMES, STAGE_CONF_NAMES)
 CONF_DEFAULTS <- as.list(c(
   Spec_US = 1,
   Spec_Conf = 1,
   Conf_delay = 0,
+  Conf_p = 1,
   setNames(rep(1, length(STAGE_CONF_NAMES)), STAGE_CONF_NAMES)
 ))
 
@@ -286,6 +287,7 @@ param_group <- function(nm) {
   Spec_US = "Ultrasound specificity",
   Spec_Conf = "Confirmatory specificity",
   Conf_delay = "Months to confirmatory test",
+  Conf_p = "Monthly probability of confirmatory test",
   Sens_Conf_0 = "Stage 0",
   Sens_Conf_A = "Stage A",
   Sens_Conf_B = "Stage B",

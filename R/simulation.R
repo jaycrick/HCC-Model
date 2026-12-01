@@ -229,13 +229,15 @@ simulate_cohort <- function(
       sym <- rbinom(7, rec, sym_prob)
       dx <- dx + sym
       rec <- rec - sym
-      w <- sim_workup(rec, sens, conf$Spec_Conf)
+      # Conf_p of Recall is tested; the rest waits. No draw at Conf_p = 1.
+      tested <- if (conf$Conf_p < 1) rbinom(7, rec, conf$Conf_p) else rec
+      rec <- rec - tested
+      w <- sim_workup(tested, sens, conf$Spec_Conf)
       dx <- dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + sum(rec)
+      conf_tests <- conf_tests + sum(tested)
       held <- w$back
-      rec <- rep(0, 7)
     }
     if (i %% m == 0) {
       # Ref: Cumming 2024, Fig. 1 (attend ultrasound, then Sens_X)
@@ -257,7 +259,7 @@ simulate_cohort <- function(
           conf_tests <- conf_tests + sum(pos)
           vec <- vec + w$back
         } else {
-          rec <- pos
+          rec <- rec + pos
         }
       }
     }
@@ -377,13 +379,15 @@ simulate_cohort_due <- function(
       sym <- rbinom(7, rec, sym_prob)
       dx <- dx + sym
       rec <- rec - sym
-      w <- sim_workup(rec, sens, conf$Spec_Conf)
+      # Conf_p of Recall is tested; the rest waits. No draw at Conf_p = 1.
+      tested <- if (conf$Conf_p < 1) rbinom(7, rec, conf$Conf_p) else rec
+      rec <- rec - tested
+      w <- sim_workup(tested, sens, conf$Spec_Conf)
       dx <- dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + sum(rec)
+      conf_tests <- conf_tests + sum(tested)
       back <- w$back
-      rec <- rep(0, 7)
     }
     due <- slots[[m]]
     att <- rbinom(7, due, q)
@@ -401,7 +405,7 @@ simulate_cohort_due <- function(
       conf_tests <- conf_tests + sum(pos)
       back <- back + (att - pos + w$back)
     } else {
-      rec <- pos
+      rec <- rec + pos
       back <- back + (att - pos)
     }
     new <- replicate(m, numeric(7), simplify = FALSE)
