@@ -37,7 +37,11 @@ Systematic review of Medline and EMBASE to 1 December 2019, plus meeting abstrac
   - Pooled shares are 35% rapid, 27% intermediate and 38% indolent. A two-type mixture would put the slow share at about 0.38-0.65, depending on where intermediate goes (inferred).
   - The rapid and indolent cut-offs (under 3 vs over 9 months) imply a speed ratio θ of at least 3 between the types (inferred).
   - The studies treat TVDT as a constant per tumour; the paper notes it may change over time. They give no direct test of whether the tumour type persists across stages (the ρ question).
-- Length bias: untreated, repeatedly imaged tumours are selected towards indolent growth (the authors' first limitation). So the indolent share is probably overstated for incident HCC (inferred), and the true pooled TVDT probably shorter.
+- Selection bias, not quantified (Study quality, p.403):
+  - Limitation 1: the studies include untreated patients who had repeat imaging, and aggressive tumours are less likely to stay stable long enough to be imaged twice. This is selection by treatment, not length bias in the screening sense (sampling in proportion to sojourn).
+  - Limitation 2: some older studies excluded tumours with prolonged stability, which biases the other way. Neither the number of studies nor the size of the effect is reported.
+  - The paper makes no adjustment or sensitivity analysis for either; the Newcastle-Ottawa quality scores are not used in pooling. "Length-time bias" appears only in the Discussion, about surveillance-benefit studies that assumed a TVDT of 70-90 days.
+  - Net direction (inferred): the indolent share is probably overstated for incident HCC and the pooled TVDT probably too long, but limitation 2 means the bias is not fully one-way. A full correction that weights shares by theta (sojourn-proportional sampling) is not supported by the paper; it is a sensitivity variant only (plan NH-v1, Amendment 1).
 - Surveillance interval context: the authors note that 6-monthly surveillance rested on older TVDT figures of 70-120 days; the pooled 4.6 months is longer.
 
 ## Applicability to post-SVR HCV cirrhosis in Australia
@@ -48,7 +52,7 @@ Moderate as a prior on growth, low as a direct target.
 - The pooled figure is a mean of study means, not of tumours, and different studies report means or medians.
 
 ## Biases
-- Selection towards untreated, stable patients (indolent over-represented).
+- Selection towards untreated, stable patients (indolent over-represented), partly offset by older studies excluding stable tumours; not quantified by the authors.
 - One-dimensional measurement assuming spherical tumours; single readers; US in older studies.
 - Constant TVDT assumed.
 - I2 94%, possible publication bias and small studies.

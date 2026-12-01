@@ -205,7 +205,7 @@ Card `evidence/cheng_2018.md`, rows `CHE18-*`. Sydney prospective cohort, 838 pa
 Card `evidence/nathani_2021.md`, rows `NAT21-*`.
 - **p_0, p_A plausibility.** The pooled TVDT of 4.59 months (USA and Europe 5.4) implies about 13.8 months from 1 to 2 cm and 18.2 months from 2 to 5 cm (inferred, exponential growth). The calibrated mean times are 12.5 and 18.0 months, so the Giannini/Khalili calibration agrees with independent growth data for stages 0 and A. It cannot check B-D, which are not defined by size alone.
 - **Mixture extension.** 35% rapid (TVDT under 3 months), 27% intermediate and 38% indolent (over 9 months). This supports a two-type mixture with a slow share of about 0.4-0.65 and a speed ratio θ of at least 3 as priors (inferred).
-  - The indolent share is probably overstated: untreated, repeatedly imaged tumours are selected towards slow growth.
+  - The indolent share is probably overstated: untreated, repeatedly imaged tumours are selected towards slow growth (selection by treatment, authors' limitation 1). Some older studies excluded stable tumours (limitation 2, opposite direction). The authors quantify neither, so the observed shares are the base and a theta-weighted length-bias correction is a sensitivity variant only.
   - The studies give no direct evidence on whether the type persists across stages (ρ).
 - **Surveillance interval.** The authors note the 6-month interval rests on older TVDT estimates of 70-120 days. The pooled 4.6 months, and slower growth in Western and non-viral cohorts, are relevant to the interval scenarios.
 
