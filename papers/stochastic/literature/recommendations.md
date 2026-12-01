@@ -186,3 +186,26 @@ Notes for S6: (1) `Sens_Conf_X = 1` in the base follows spec section 5. The iden
   - Compensated-stage annual mortality is 1% (no varices) and 3.4% (varices).
   - The 4-5% per year figures in the derived models pool compensated and decompensated patients.
   - This supports a central value near 2% per year, range about 1-3.4%, for compensated post-SVR cirrhosis (inferred; still pre-DAA data).
+
+## Update, 2026-12-01 (Cheng 2018 thesis, chapter 3)
+
+Card `evidence/cheng_2018.md`, rows `CHE18-*`. Sydney prospective cohort, 838 patients under 6-monthly US + AFP, 95 HCC.
+- **R6 (`Spec_US`).** Per-patient US specificity 0.92 over about 5.9 y implies about 0.993 per scan (inferred, uncertain: scans actually done are not reported). At the base 0.95 per scan, about 45% of people would have at least one false positive over 12 scans, against 8% observed (inferred).
+  - Hui 2024 (18.3% with a new non-HCC lesion over 4.7 y) also points above 0.95.
+  - Recommendation: before fixing the `Spec_US` prior, simulate the per-person false-positive share over follow-up and compare it with Cheng (8%) and Hui 2024 (18%). Consider raising the upper end of the range to about 0.99. Not changed yet: Cheng's definition of a positive (once per person or per scan) is unclear.
+- **R9 (validation).** Stage mix at diagnosis under 6-monthly surveillance: 0/A/B/C/D 15/46/13/8/18% (HCV only 8/51/15/6/20%).
+  - This is under US + AFP, which detected 89% vs 65% for US alone, so it is an upper reference for a US-only model.
+  - BCLC D at 18% is high and was often treated, which suggests liberal staging.
+- **Death routes.** 33% of deaths after an HCC diagnosis were not from tumour progression: liver failure 12%, trauma-related intracerebral bleed 10%, sepsis 6%. This supports adding a cirrhosis-linked direct death rate during HCC stages.
+- **R7 (competing mortality).** About 2.1 non-HCC deaths per 100 person-years (crude, inferred, mixed cohort), inside the 1-3.4% range from D'Amico.
+- No change to `Sens_X` by stage (G-1) or to the interval question (G-5).
+
+## Update, 2026-12-01 (Nathani 2021, TVDT meta-analysis)
+
+Card `evidence/nathani_2021.md`, rows `NAT21-*`.
+- **p_0, p_A plausibility.** The pooled TVDT of 4.59 months (USA and Europe 5.4) implies about 13.8 months from 1 to 2 cm and 18.2 months from 2 to 5 cm (inferred, exponential growth). The calibrated mean times are 12.5 and 18.0 months, so the Giannini/Khalili calibration agrees with independent growth data for stages 0 and A. It cannot check B-D, which are not defined by size alone.
+- **Mixture extension.** 35% rapid (TVDT under 3 months), 27% intermediate and 38% indolent (over 9 months). This supports a two-type mixture with a slow share of about 0.4-0.65 and a speed ratio θ of at least 3 as priors (inferred).
+  - The indolent share is probably overstated: untreated, repeatedly imaged tumours are selected towards slow growth.
+  - The studies give no direct evidence on whether the type persists across stages (ρ).
+- **Surveillance interval.** The authors note the 6-month interval rests on older TVDT estimates of 70-120 days. The pooled 4.6 months, and slower growth in Western and non-viral cohorts, are relevant to the interval scenarios.
+

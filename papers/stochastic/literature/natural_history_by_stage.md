@@ -1,6 +1,6 @@
 # Stage-dependent natural history of HCC: extracted data
 
-Subset of `calibration_targets.csv` (156 rows) in `natural_history_by_stage.csv`, with a leading `category` column. Every row keeps its `target_id`, so it traces back to the evidence cards. Stage is BCLC unless the row says otherwise.
+Subset of `calibration_targets.csv` (160 rows) in `natural_history_by_stage.csv`, with a leading `category` column. Every row keeps its `target_id`, so it traces back to the evidence cards. Stage is BCLC unless the row says otherwise.
 
 Excluded: test sensitivity and specificity, adherence, stage shares in surveillance-detected cases, HCC incidence (not stage-specific), cirrhosis natural history (D'Amico), and pooled all-stage figures (for example Farhang Zangneh's symptomatic probability of 0.6 per year, Llovet 1999 overall, and the Sangiovanni and Rich pooled doubling times).
 
@@ -14,9 +14,10 @@ Excluded: test sensitivity and specificity, adherence, stage shares in surveilla
 | Uyei 2019, annual excess mortality | early 0.41 | | | late 0.67 | | model input |
 | Hui 2023, BCLC D prognosis | | | | | 3-6 mo | |
 
-## 2. Progression and tumour growth (7 rows)
+## 2. Progression and tumour growth (11 rows)
 - Bruix 2014: doubling time of very early HCC (<2 cm) may exceed 10-20 months.
 - Rich 2020: median TDT for T1 (<2 cm) is 182 days (IQR 73-495). By diameter, 1-2 / 2-5 / >5 cm gives 6.1 / 7.2 / 13.6 months. Small tumours do not grow more slowly.
+- Nathani 2021 (meta-analysis, 20 studies): pooled TVDT 4.59 months (3.87-5.31), USA and Europe 5.4 (4.0-6.9); 35% rapid, 27% intermediate, 38% indolent. Implied times, inferred from exponential growth: 1 to 2 cm about 13.8 months (USA/Europe 16.2) and 2 to 5 cm about 18.2 months (21.4). The model's 1/p_0 = 12.5 and 1/p_A = 18.0 months.
 - Worthington 2025 (Policy1-Liver) progression hazards, per year (unit inferred): 0/A 0.2049, B 1.0259.
 
 ## 3. Symptomatic presentation: stage without surveillance and detection hazards (46 rows)
@@ -47,6 +48,6 @@ These are not natural history. They come into play for the treatment benefit and
 - Hui 2023 BCLC prognosis bounds, and EASL 2025 treatment outcomes.
 
 ## Gaps
-- No stage-specific sojourn or dwell times are measured directly. Progression is identified only by calibration (Worthington 2025, this model) or indirectly by doubling time.
+- No stage-specific sojourn or dwell times are measured directly. Progression is identified only by calibration (Worthington 2025, this model) or indirectly by doubling time (Nathani 2021 growth-based times for 0 and A agree with p_0 and p_A, inferred).
 - Untreated survival for BCLC 0 rests on 12 patients (Giannini). The Lee BSC group for stage 0 has 10.
 - Stage D median: the paper reports 6 months but the model uses 4 (H1, open).
