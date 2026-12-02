@@ -209,3 +209,56 @@ Card `evidence/nathani_2021.md`, rows `NAT21-*`.
   - The studies give no direct evidence on whether the type persists across stages (ρ).
 - **Surveillance interval.** The authors note the 6-month interval rests on older TVDT estimates of 70-120 days. The pooled 4.6 months, and slower growth in Western and non-viral cohorts, are relevant to the interval scenarios.
 
+## Update, 2026-12-03 (natural-history extension, plan NH-v1, S1-S8)
+
+Implementation: branch `stochastic/natural-history-mixture`, steps S1-S8 (growth types, mixture engines, competing mortality, geometric work-up, stage-mix targets, paper-2 likelihood, fit, validation). Model and parameters are in `papers/stochastic/README.md`; validation flags are in `output/validate_natural_history.csv`. Severity: Critical, High, Medium, Low. "uncertain:" is an unverified judgement.
+
+### Findings F1-F15
+
+| ID | Sev. | Finding | Status |
+|---|---|---|---|
+| F1 | Critical | Stage mix depends jointly on sensitivity, symptomatic presentation, progression, adherence, interval and modality; the surveillance groups differ | Done (S5 `regime` and `modality` columns, S6 likelihood). The regime assumptions (`mixedNS` with s = 0.2) are uncertain |
+| F2 | High | BCLC A to B is not a size boundary | Done: Nathani is only a penalty on the stage-0 sojourn (S6) |
+| F3 | High | Nathani shares are subject to selection bias (selection by treatment; some studies excluded stable tumours; neither quantified) | Done: observed shares in the base; length-bias correction is a sensitivity variant only (S1, Amendments 1 and 3) |
+| F4 | High | Wrong-sign rate multiplier | Done: `p_X,k = 1 - (1 - p_X)^theta_k` for stages 0-C, `p_D` unscaled (S2) |
+| F5 | High | Types change the meaning of the fitted `p_X` | Done: mixture medians and Khalili terms, full refit (S6, S7) |
+| F6 | Medium | Time-varying incidence has no cited source | Deferred (plan section 6): constant `p_HCC` kept |
+| F7 | Medium | Work-up time is heavy-tailed | Done: `Conf_p` (S4); base stays `Conf_p = 1`, 0.36 is a scenario |
+| F8 | Medium | No competing death or HCC death before stage D | Done: `Mu_bg`, `Mu_0`..`Mu_C` (S3). Redefining `L_X` is deferred (plan section 6) |
+| F9 | Medium | Cheng and Lim are weaker evidence | Done: Huang, Hong in the fit; Cheng moved to validation (R-S7-4); Lim, Haq, Hui validated (S8) |
+| F10 | Medium | Huang counts rebuilt from rounded percentages; Hong has no BCLC 0 | Done: rule recorded (S5), bias note in the README |
+| F11 | Medium | Weak identifiability | Partly done: theta and pi fixed, profiles for every free parameter (S7); `Sens_B` fixed; `p_B` and `p_C` remain weakly identified (R-S7-9) |
+| F12 | Medium | Worthington hazards were calibrated to Huang | Done: S8 labels the comparison as a consistency check, not independent |
+| F13 | Low | Detection counted after the confirmatory test | Done: no change, documented |
+| F14 | Low | Adherence already implemented | Done: regime assumptions (S5) |
+| F15 | Medium | `loglik_medians()` uses a continuous order-statistic density on a discrete distribution | Done as a sensitivity (`median_lik = "exact"`, S6); S8 reports that it moves `p_D` by +13% (0.159 to 0.180), the rest by 2% or less. Paper-1 form kept in the base |
+
+### Review findings
+
+| ID | Sev. | Finding | Status |
+|---|---|---|---|
+| R-S7-4 | High | Cheng in the fit gave p_0 = 0.148 and a stage-0 sojourn of 7.6 months | Closed: Cheng moved to validation (Amendment 6) |
+| R-S7-5 | Medium | `s = 0` is infeasible (Huang NS has stage-0 diagnoses, `Sym_0` = 0) | Documented; plausible range of s about 0.1-0.4 |
+| R-S7-7 | High | Fixed Nathani centre made the bootstrap too narrow | Closed: centre resampled per replicate (Amendment 7) |
+| R-S7-8 | Medium | `p_D` integer-median bimodality | Profile interval used for `p_D` |
+| R-S7-9 | Medium | `p_B` and `p_C` weakly identified; 6.2% of `p_B` refits at the bound | Documented (`Parameters_sources.csv`, README) |
+| R-S7-11 | High | `run_all.R` reverted the CSVs | Fixed |
+| R-S8-2 | High (open) | `Spec_US` 0.95 per scan gives 21-41% of people with at least one false positive, against 8% (Cheng) and 18% (Hui) | Open: revisit `Spec_US`. Cheng implies about 0.993 per scan (calibration audit G-9; inferred, uncertain) |
+| R-S8-3 | Medium (open) | Early-stage detection transfers poorly between cohorts (Lim S under-predicted, Haq adherent over-predicted) | Open |
+| R-S8-4 | Medium (open) | The non-surveillance groups conflict (Huang NS vs Hong NS) | Open: consider overdispersion, for example a Dirichlet-multinomial |
+
+### Papers possibly missing (from memory: verify before citing)
+
+None is in `evidence/`.
+- Singal 2022, J Hepatol (meta-analysis: surveillance, early detection, survival); pooled early-stage odds as a stage-mix target. High value.
+- Singal 2014, PLoS Med (earlier version of the same meta-analysis).
+- Trinchet 2011, Hepatology (RCT of 3- vs 6-monthly US); stage at detection with an interval contrast, relevant to G-5. High value.
+- Santi 2010, J Hepatol (ITA.LI.CA, semiannual vs annual).
+- Khalaf 2017, Clin Gastroenterol Hepatol (untreated HCC survival in US veterans, by stage); death rates by stage (F8). High value.
+- Cabibbo 2010, Hepatology (meta-analysis of untreated HCC survival in RCT control arms).
+- Barbara 1992, Hepatology (natural history of small untreated HCC); growth and survival for `p_0` and `p_A`.
+- Atiq 2017, Hepatology (harms of surveillance, false positives); `Spec_US` validation.
+- Konerman 2019 (frequency and outcomes of abnormal imaging in cirrhosis); `Spec_US` and recalls.
+- Cucchetti (ITA.LI.CA lead-time and sojourn estimates). uncertain: exact papers.
+- Duffy 2008, J Med Screen (lead-time correction method); needed if survival by detection route is compared.
+- Already listed as missing in the README: Singal GALAD 2022 and Flores HOMER-2 2022.

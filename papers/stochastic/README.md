@@ -5,8 +5,10 @@ Working folder for the second paper. It uses the stochastic version of the model
 Rename the folder (for example `papers/2027-<journal>/`) once the target is known,
 and update the tables in the root README.
 
-Status: the adherence model is fitted (`analysis/01_fit_adherence.R`); the
-compartment extension and the scenario analyses are still to come.
+Status: the adherence model and the natural-history parameters are fitted
+(`analysis/01_fit_adherence.R`, `tools/fit_p2_natural_history.R`) and validated
+(`analysis/03_validate_natural_history.R`); the scenario analyses are still to
+come.
 
 Layout, following [`papers/2024-cancers`](../2024-cancers):
 
@@ -15,7 +17,9 @@ papers/stochastic/
 ├── README.md
 ├── run_all.R          # options(hcc.paper = "stochastic"), then the analyses in order
 ├── analysis/
-│   └── 01_fit_adherence.R   # adherence fit, CIs, bootstrap, GOF, sensitivity
+│   ├── 01_fit_adherence.R   # adherence fit, CIs, bootstrap, GOF, sensitivity
+│   ├── 02_growth_types.R    # growth-type shares and multipliers (Nathani 2021)
+│   └── 03_validate_natural_history.R   # validation table (output/validate_natural_history.csv)
 ├── data/              # this paper's Parameters CSVs and the aggregate adherence tables
 │   └── README.md      # how the tables were cleaned
 ├── data-derived/      # adherence_bootstrap.rds, calibration_resamples.rds, resampled_pars.rds,
@@ -174,6 +178,108 @@ adherence models cannot be mixed. Scripts pass `adherence = "due"` explicitly.
 The values are therefore not comparable between papers: `Att_*` are monthly
 rates while due, not probabilities per scheduled scan.
 
+## Natural-history model structure (plan NH-v1)
+
+Paper 2 extends the 7-state model (Cirrhosis, BCLC 0-D, Mortality) in three
+ways. All additions are optional parameters with neutral defaults, so paper 1
+stays a special case (bit-identical at the defaults).
+
+**Growth types** (`growth_types()` in `analysis/02_growth_types.R`; both
+engines). A person who develops HCC is drawn into one of three types, Fast,
+Int or Slow, with shares `Pi_Fast`, `Pi_Int`, `Pi_Slow` (sum 1), and keeps that
+type until the end of the model (the type is fixed at onset). The base is the
+midpoint of the Nathani 2021 doubling-time classes with the observed shares
+(plan Amendment 1): `Theta_Fast` = 3, `Theta_Int` = 1 (the reference, implied),
+`Theta_Slow` = 0.5, with shares 0.349, 0.274 and 0.376. The monthly progression
+probability of type k is `p_X,k = 1 - (1 - p_X)^theta_k` for stages 0 to C, so
+the rate scales by `theta_k`. `p_D` is not scaled, because the D stage is
+driven by liver function. In the deterministic engine the mixture is the
+`Pi`-weighted sum of per-type cohorts; the stochastic engine draws the type
+once at onset.
+
+**Competing and stage-specific mortality.** `Mu_bg` is the monthly probability
+of non-HCC death from every undiagnosed state (including Cirrhosis and
+Recall). `Mu_0`..`Mu_C` are the monthly probabilities of HCC death from the
+undiagnosed stages 0 to C (base 0). The risks compete, so a person survives the
+month with probability `1 - Mu_bg - Mu_X`. **Deaths come before progression
+each month**, then screening and detection. The engines return a `deaths`
+element split by cause and stage.
+
+**Geometric work-up time.** With `Conf_delay = 1`, each month in Recall the
+confirmatory test happens with probability `Conf_p`. Otherwise the person
+stays in Recall, can progress and can present symptomatically. The mean time in
+Recall is `1 / Conf_p` months; `Conf_p = 1` is the earlier one-month delay. The
+base is `Conf_p = 1` (author decision, 2026-11-25); 0.36 comes from Huang's
+median of 1.6 months and is a scenario.
+
+### New parameters
+
+Values are from `data/Parameters.csv` (POINT, LOWER-UPPER) and
+`data/Parameters_sources.csv`. "Fit" is the paper 2 likelihood
+(`tools/fit_p2_natural_history.R`, see below); "fixed" is not fitted.
+
+| Name | Base | Range | Source |
+|------|------|-------|--------|
+| `p_0` | 0.0773 | 0.0441-0.150 | Fit (bootstrap) |
+| `p_A` | 0.0456 | 0.0324-0.0708 | Fit (bootstrap) |
+| `p_B` | 0.380 | 0.230-0.999998 | Fit; weakly identified, upper limit one-sided |
+| `p_C` | 0.375 | 0.240-0.643 | Fit; weakly identified |
+| `p_D` | 0.159 | 0.134-0.187 | Fit (profile interval, not bootstrap) |
+| `Sens_0` | 0.162 | 0.084-0.327 | Fit (bootstrap) |
+| `Sens_A` | 0.643 | 0.448-0.840 | Fit; upper limit is the ordering bound |
+| `Sym_A` | 0.0151 | 0.0081-0.0299 | Fit (bootstrap) |
+| `Sym_B` | 0.116 | 0.061-0.270 | Fit (bootstrap) |
+| `Sym_C` | 0.414 | 0.266-0.583 | Fit (bootstrap) |
+| `Pi_Fast`, `Pi_Int`, `Pi_Slow` | 0.349, 0.274, 0.376 | fixed | Nathani 2021 observed shares (S1) |
+| `Theta_Fast`, `Theta_Slow` | 3, 0.5 | fixed | Nathani 2021 class midpoints (S1) |
+| `Mu_bg` | 0.00168 per month | 0.00084-0.0029 | D'Amico 2006 and Cheng 2018, about 2% per year (1-3.4%) |
+| `Mu_0`..`Mu_C` | 0 | fixed | Assumption: no HCC death from undiagnosed stages |
+| `Conf_p` | 1 | 0.36-1 | Assumption; 0.36 from Huang 2018 (median 1.6 months) |
+
+`Sens_B` (0.84), `Sens_C` (0.90), `Sens_D` (0.95), `Sym_0` (0) and `Sym_D` (1)
+stay fixed. Intervals for the fitted rows are the parametric bootstrap
+percentiles described under "Estimates and intervals".
+
+### Regime assumptions for the stage-at-diagnosis data
+
+Each dataset in `data/stage_mix_targets.csv` has a `regime` and a `modality`,
+because stage at diagnosis depends jointly on attendance, interval and test
+(finding F1). The attendance regimes are:
+
+- `none`: nobody attends (q = 0);
+- `consistent6`: attendance every 6 months (Huang S, Cheng);
+- `programme`: the fitted Med and High classes, renormalised (Hong S;
+  uncertain: the Hong surveillance definition is not stated);
+- `mixedNS`: a share `s` of programme behaviour and `1 - s` none, for the
+  non-surveillance groups, which mix never-screened and inconsistently screened
+  people. `s = 0.2` (uncertain: plausible range about 0.1-0.4; `s = 0` is
+  infeasible because Huang NS has stage-0 diagnoses).
+
+Modality is `US` or `US_AFP`. For US + AFP the sensitivity is
+`Sens_X,AFP = 1 - (1 - Sens_X)(1 - a)` with `a = 1 - 0.37/0.53 = 0.302`, so that
+early-stage sensitivity moves from 0.47 (US) to 0.63 (US + AFP), both from
+Tzartzeva 2018 (plan Amendment 4; `P2_AFP_A` in `R/calibration_p2.R`).
+
+### Bias notes
+
+- **F1 (regime).** The surveillance groups differ (Huang: consistent 6-monthly
+  US for at least a year; Hong: undefined; Cheng: a prospective 6-monthly US +
+  AFP protocol), and each non-surveillance group mixes never-screened and
+  inconsistently screened people. The regime assumptions above are modelling
+  choices, not data, and the fitted `Sens_X` and `Sym_X` depend on them.
+- **F3 (growth-type shares).** Nathani's 35/27/38 split comes from untreated
+  tumours imaged more than once. The authors name two selection effects:
+  selection by treatment (aggressive tumours are less likely to be imaged
+  twice) and exclusion of stable tumours in some older studies, which act in
+  opposite directions. Neither is quantified. The base therefore uses the
+  observed shares. A length-bias correction (`pi_inc` proportional to
+  `pi_obs x theta`) assumes sojourn-proportional sampling and is only a
+  sensitivity variant (`growth_types(debias = TRUE)`).
+- **F10 (reconstructed counts).** Huang counts are rebuilt from rounded
+  percentages (the rule is in `data/README.md`). Hong has no BCLC 0 stage. The
+  non-surveillance groups include non-cirrhotic people and people with
+  undiagnosed cirrhosis, which biases `Sym` low (scope rule).
+
 ## Calibration of progression and detection parameters
 
 Paper 2 fits ten parameters (`p_0`..`p_D`, `Sens_0`, `Sens_A`, `Sym_A`,
@@ -267,6 +373,45 @@ hand (`param_rows` in the file); the previous rows are in
 (`tools/make_calibration_resamples.R`, `tools/refit_calibration.R`) remains
 for the paper 1 comparison and the `calibration_resamples.rds` regression
 tests, but no longer produces the paper 2 parameters.
+
+## Validation
+
+`analysis/03_validate_natural_history.R` writes
+`output/validate_natural_history.csv` (git-ignored; also run by `run_all.R`),
+with a pass or flag status per comparison: stage mixes for the held-out groups
+(Cheng, Lim, Haq, Hui) and in-sample, the fitted `Sym_X` against Worthington's
+detection hazards, the false-positive share, the stage-0 sojourn by type, and
+the exact-median refit (F15). The band is natural-history parameter
+uncertainty only. Flags, not hidden:
+
+- **The non-surveillance groups conflict.** Huang NS (70% at stage 0-B) and Hong NS
+  (33% at stage 0-B) cannot both be fitted well by one `Sym` set: both are flagged
+  in-sample (chi-square predictive p = 0.006 and 0).
+- **Cheng is badly missed** and is held out (chi-square p = 0). The model
+  predicts 47% stage 0 against 8% observed, and 3% stage D against 20%.
+  uncertain: more likely staging practice than biology.
+- **Early-stage detection transfers poorly.** Lim S is under-predicted (model
+  0/A 64% against 78% observed), while Haq adherent is over-predicted (78%
+  against 53%).
+- **False positives.** The per-person probability of at least one
+  false-positive US is 21-41% in the model against 8% (Cheng) and 18% (Hui),
+  because `Spec_US` is 0.95 per scan. Cheng implies about 0.993 per scan
+  (inferred, uncertain). The band is degenerate here (`Spec_US` is not
+  resampled).
+- **Sym_C against Worthington** is flagged (0.414 against 0.117 per month),
+  but Worthington pools C and D, so it is not like-for-like. The comparison
+  is also not independent: Worthington was calibrated to Huang (F12), and
+  the unit (per year) is inferred. `Sym_A` and `Sym_B` pass.
+- **Exact-median refit.** Using the exact discrete order-statistic pmf
+  (`median_lik = "exact"`, F15) moves `p_D` by +13% (0.159 to 0.180, more than
+  its bootstrap SD of 0.015). The other parameters move by 2% or less.
+- The pooled stage-0 sojourn (14.7 months) is inside the band around
+  Nathani's 16.2 months. The per-type values (4.7, 12.9 and 25.4 months) are
+  context only.
+
+Passing in-sample rows are not independent evidence, because those groups were
+fitted. The follow-up items (`Spec_US`, overdispersion in the non-surveillance
+groups) are listed in `literature/recommendations.md` (update 2026-12-03).
 
 ## Confirmatory test after a positive ultrasound
 
