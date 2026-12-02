@@ -1,0 +1,140 @@
+---
+title: "Paper 2 adherence fit: estimates, goodness of fit and sensitivity"
+date: today
+execute:
+  echo: false
+format:
+  html:
+    toc: true
+    embed-resources: true
+  pdf:
+    toc: true
+---
+
+This report reads the outputs written by `01_fit_adherence.R`; it refits nothing.
+Run that script (or `run_all.R`) first.
+
+```{r}
+#| label: setup
+#| include: false
+out <- here::here("papers", "stochastic", "output")
+mv_df <- read.csv(file.path(out, "manuscript_values.csv"))
+mv <- setNames(mv_df$value, mv_df$name)
+gof <- read.csv(file.path(out, "adherence_gof.csv"))
+sens <- read.csv(file.path(out, "adherence_sensitivity.csv"))
+comp <- read.csv(file.path(out, "adherence_model_comparison.csv"))
+comp_cov <- read.csv(file.path(out, "adherence_model_comparison_withcovid.csv"))
+boot <- readRDS(
+  here::here("papers", "stochastic", "data-derived", "adherence_bootstrap.rds")
+)
+f2 <- function(x) sprintf("%.3f", x)
+ci <- function(nm, kind) {
+  lo <- mv[[paste0(nm, "_", kind, "_lo")]]
+  hi <- mv[[paste0(nm, "_", kind, "_hi")]]
+  sprintf("%s to %s", f2(lo), f2(hi))
+}
+```
+
+## Fit estimates
+
+The mixture model is fitted to `r mv[["adh_N"]]` people.
+Each class has a share Pi and a per-month attendance probability Att.
+Confidence intervals are profile-likelihood (4 free parameters) and parametric
+bootstrap (`r boot$B` draws).
+
+```{r}
+#| label: estimates
+pars <- c("Pi_Low", "Pi_Med", "Pi_High", "Att_Low", "Att_Med", "Att_High")
+get <- function(key) {
+  vapply(pars, function(p) unname(mv[paste0("adh_", p, key)]), numeric(1))
+}
+est <- data.frame(
+  parameter = pars,
+  estimate = round(get(""), 4),
+  boot_lo = round(get("_boot_lo"), 4),
+  boot_hi = round(get("_boot_hi"), 4),
+  profile_lo = round(get("_prof_lo"), 4),
+  profile_hi = round(get("_prof_hi"), 4)
+)
+knitr::kable(est, row.names = FALSE)
+```
+
+Att_Low is fixed at `r mv[["adh_Att_Low"]]` and Pi_Med is derived, so neither has
+a profile interval.
+The high-attendance class holds `r f2(mv[["adh_Pi_High"]])` of people
+(bootstrap `r ci("adh_Pi_High", "boot")`).
+
+## Model comparison
+
+```{r}
+#| label: comparison
+cols <- c("K", "zero_low", "loglik", "df", "AIC", "BIC", "ICL", "dBIC")
+r1 <- function(d) {
+  d <- d[cols]
+  d[-(1:2)] <- lapply(d[-(1:2)], round, 2)
+  d
+}
+knitr::kable(r1(comp), row.names = FALSE, caption = "Base data")
+knitr::kable(r1(comp_cov), row.names = FALSE, caption = "Including COVID-period scans")
+best <- comp[which.min(comp$BIC), ]
+```
+
+The lowest BIC is for K = `r best$K` classes
+(Att_Low fixed at zero: `r best$zero_low`).
+The likelihood-ratio test against the next simpler model gives
+p = `r f2(mv[["adh_lrt_p"]])` (bootstrap p = `r f2(mv[["adh_lrt_p_boot"]])`).
+uncertain: the asymptotic LRT is unreliable for mixture models at the boundary,
+so the bootstrap p is the more credible of the two.
+
+## Goodness of fit
+
+```{r}
+#| label: gof-table
+g <- gof
+g$observed <- as.integer(g$observed)
+knitr::kable(g, row.names = FALSE, digits = 1)
+```
+
+Goodness-of-fit p-values: `r f2(mv[["adh_gof_p_A"]])` (scans attended) and
+`r f2(mv[["adh_gof_p_rate"]])` (attendance-rate proxy).
+
+```{r}
+#| label: gof-plot
+#| fig-width: 7
+#| fig-height: 4
+op <- par(mfrow = c(1, 2), mar = c(5, 4, 3, 1))
+for (pn in unique(gof$panel)) {
+  d <- gof[gof$panel == pn, ]
+  x <- barplot(d$observed, names.arg = d$bin, col = "grey85", main = pn,
+               ylim = c(0, max(d$observed, d$hi) * 1.1), cex.main = 0.8)
+  points(x, d$expected, pch = 19)
+  segments(x, d$lo, x, d$hi)
+}
+par(op)
+```
+
+Bars are observed counts; points and lines are the expected count and its 95%
+band under the fitted model.
+
+## Sensitivity
+
+```{r}
+#| label: sensitivity
+s <- sens
+s[-1] <- lapply(s[-1], round, 3)
+knitr::kable(s, row.names = FALSE)
+```
+
+```{r}
+#| label: sens-range
+rng <- function(col) sprintf("%s to %s", f2(min(sens[[col]])), f2(max(sens[[col]])))
+```
+
+Across the `r nrow(sens)` data variants, Pi_High ranges over `r rng("Pi_High")`
+and Att_High over `r rng("Att_High")`.
+The log-likelihood is not comparable between variants that use different data.
+The spread across variants is `r f2(diff(range(sens$Pi_High)))` for Pi_High, against
+a bootstrap interval width of
+`r f2(mv[["adh_Pi_High_boot_hi"]] - mv[["adh_Pi_High_boot_lo"]])`.
+uncertain: whether the data-variant spread is small enough to ignore relative to
+sampling error depends on which of these two widths is larger.
