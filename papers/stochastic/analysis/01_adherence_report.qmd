@@ -56,7 +56,11 @@ est <- data.frame(
   profile_lo = round(get("_prof_lo"), 4),
   profile_hi = round(get("_prof_hi"), 4)
 )
-knitr::kable(est, row.names = FALSE)
+knitr::kable(
+  est,
+  row.names = FALSE,
+  caption = "Table 1. Adherence fit estimates with bootstrap and profile intervals"
+)
 ```
 
 Att_Low is fixed at `r mv[["adh_Att_Low"]]` and Pi_Med is derived, so neither has
@@ -74,17 +78,28 @@ r1 <- function(d) {
   d[-(1:2)] <- lapply(d[-(1:2)], round, 2)
   d
 }
-knitr::kable(r1(comp), row.names = FALSE, caption = "Base data")
-knitr::kable(r1(comp_cov), row.names = FALSE, caption = "Including COVID-period scans")
+knitr::kable(r1(comp), row.names = FALSE, caption = "Table 2. Model comparison, base")
+knitr::kable(
+  r1(comp_cov),
+  row.names = FALSE,
+  caption = "Table 3. Model comparison, including COVID-period scans"
+)
 best <- comp[which.min(comp$BIC), ]
 ```
 
 The lowest BIC is for K = `r best$K` classes
 (Att_Low fixed at zero: `r best$zero_low`).
-The likelihood-ratio test against the next simpler model gives
-p = `r f2(mv[["adh_lrt_p"]])` (bootstrap p = `r f2(mv[["adh_lrt_p_boot"]])`).
-uncertain: the asymptotic LRT is unreliable for mixture models at the boundary,
-so the bootstrap p is the more credible of the two.
+The likelihood-ratio test compares the 3-class model with Att_Low fixed at 0
+(the null, which is the chosen model) against the 3-class model with Att_Low
+free.
+The statistic is `r f2(mv[["adh_lrt_stat"]])`.
+The asymptotic p-value uses a boundary chi-square (0.5 times the chi-square
+tail, 1 df) and is `r f2(mv[["adh_lrt_p"]])`.
+The parametric bootstrap p-value (B = `r mv[["adh_lrt_boot_B"]]`) is
+`r f2(mv[["adh_lrt_p_boot"]])`.
+A non-significant p supports fixing Att_Low at 0.
+uncertain: the boundary chi-square is an approximation for mixture models, so
+the bootstrap p is the more credible of the two.
 
 ## Goodness of fit
 

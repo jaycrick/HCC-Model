@@ -32,6 +32,8 @@ n_draw <- nrow(readRDS(
   here::here("papers", "stochastic", "data-derived", "p2_nh_fit.rds")
 )$boot$draws)
 flags <- tab[tab$status == "flag", ]
+base_spec <- p2_base_params()$Spec_US
+cheng_spec <- 0.993 # per scan implied by Cheng 2018 (calibration audit G-9, inferred)
 grp_n <- function(cmp) sum(tab$comparison == cmp)
 grp_flag <- function(cmp) sum(tab$comparison == cmp & tab$status == "flag")
 ```
@@ -79,25 +81,42 @@ knitr::kable(show, row.names = FALSE)
 
 ## Predicted versus observed stage mix
 
-Points are the MLE prediction against the observed share.
-Thick bars are the parameter band and thin bars the predictive band.
-Points on the diagonal agree; flagged groups are red.
+One panel per stage-mix group, in table order.
+Open points are observed shares and filled points the MLE prediction.
+The thick bar is the parameter band and the thin bar the predictive band.
+A group is marked FLAG when any share row or its chi-square predictive test is
+flagged.
 
 ```{r}
 #| label: stage-plot
-#| fig-width: 6
-#| fig-height: 6
+#| fig-width: 10
+#| fig-height: 9
+library(ggplot2)
 sm <- tab[grepl("^stage_mix", tab$comparison) & grepl("^share", tab$quantity), ]
-col <- ifelse(sm$status == "flag", "red3", "grey30")
-plot(
-  sm$target, sm$model,
-  xlim = c(0, 1), ylim = c(0, 1),
-  xlab = "Observed share", ylab = "Predicted share",
-  col = col, pch = 19
-)
-abline(0, 1, lty = 2)
-segments(sm$target, sm$pred_lo, sm$target, sm$pred_hi, col = col, lwd = 1)
-segments(sm$target, sm$model_lo, sm$target, sm$model_hi, col = col, lwd = 3)
+sm$stage <- sub("^share ", "", sm$quantity)
+cq <- tab[tab$quantity == "chi-square predictive p", ]
+grp_ids <- unique(sm$group)
+titles <- vapply(grp_ids, function(g) {
+  any_flag <- any(sm$status[sm$group == g] == "flag") ||
+    any(cq$status[cq$group == g] == "flag")
+  p <- cq$model[cq$group == g]
+  sprintf(
+    "%s%s, chi-square p = %.3f",
+    g,
+    if (any_flag) " (FLAG)" else "",
+    p
+  )
+}, character(1))
+sm$panel <- factor(titles[match(sm$group, grp_ids)], levels = titles)
+ggplot(sm, aes(x = stage)) +
+  geom_linerange(aes(ymin = pred_lo, ymax = pred_hi), linewidth = 0.5) +
+  geom_linerange(aes(ymin = model_lo, ymax = model_hi), linewidth = 2, alpha = 0.5) +
+  geom_point(aes(y = model), size = 2) +
+  geom_point(aes(y = target), shape = 1, size = 3, colour = "red3") +
+  facet_wrap(~panel, scales = "free_x", ncol = 3, labeller = label_wrap_gen(30)) +
+  labs(x = "Stage category", y = "Share") +
+  theme_bw(base_size = 9) +
+  theme(strip.text = element_text(size = 7))
 ```
 
 ## Interpretation of the flags
@@ -137,6 +156,9 @@ is not independent evidence, and the hazard unit is inferred.
 flagged.
 The band is degenerate because it does not depend on the fitted parameters, and
 the target follow-up and definition differ between studies.
+This is an open High item (calibration audit G-9, reopened): ultrasound
+specificity of `r base_spec` per scan compounds over repeated scans, and Cheng
+implies about `r cheng_spec` per scan (inferred).
 uncertain: the comparison is of limited value; a flag does not by itself imply
 the specificity is wrong.
 

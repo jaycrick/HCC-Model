@@ -55,10 +55,14 @@ knitr::kable(
 
 ## Variants
 
-Length bias: observed tumours are prevalent, so selection is proportional to
-sojourn time, which is proportional to $1/\theta$.
-The debiased shares are therefore $\pi_k \propto \pi_{\mathrm{obs},k}\,\theta_k$
-(inferred: sojourn proportional to $1/\theta_k$).
+Length bias: the debiasing assumes sojourn-proportional sampling, so that the
+debiased shares are $\pi_k \propto \pi_{\mathrm{obs},k}\,\theta_k$ (sojourn
+proportional to $1/\theta_k$).
+This is an assumption, not Nathani's correction (plan NH-v1 Amendment 3).
+uncertain: Nathani describe selection by treatment (aggressive tumours are less
+often imaged twice), and some older studies exclude stable tumours, which biases
+the other way; neither effect is quantified.
+The base therefore uses the observed shares.
 The sensitivity grid crosses {lognormal, midpoint} with {debiased, observed}.
 The base is `midpoint observed`: the lognormal spread is inflated by
 between-study heterogeneity, and full length-bias correction over-corrects, so
