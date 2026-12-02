@@ -1,0 +1,154 @@
+---
+title: "Paper 2 natural-history validation"
+date: today
+execute:
+  echo: false
+format:
+  html:
+    toc: true
+    embed-resources: true
+  pdf:
+    toc: true
+    classoption: landscape
+    fontsize: 8pt
+    geometry: margin=1.5cm
+---
+
+```{r}
+#| label: setup
+#| include: false
+options(hcc.paper = "stochastic", width = 100)
+suppressPackageStartupMessages({
+  library(hypogeom)
+  library(DescTools)
+})
+for (f in c(
+  "setup", "model_core", "bootstrap", "growth_types", "calibration_p2", "validate_nh"
+)) {
+  source(here::here("R", paste0(f, ".R")))
+}
+tab <- nh_validation_table()
+n_draw <- nrow(readRDS(
+  here::here("papers", "stochastic", "data-derived", "p2_nh_fit.rds")
+)$boot$draws)
+flags <- tab[tab$status == "flag", ]
+grp_n <- function(cmp) sum(tab$comparison == cmp)
+grp_flag <- function(cmp) sum(tab$comparison == cmp & tab$status == "flag")
+```
+
+## Summary
+
+One table compares the fitted natural history with independent and
+non-independent targets.
+A row passes if the target lies inside the model's 95% band: the 2.5 and 97.5%
+quantiles over `r n_draw` bootstrap parameter draws, or, for stage-mix rows, the
+posterior-predictive band with observed counts simulated at each group size.
+There are `r nrow(tab)` rows and `r nrow(flags)` flags.
+The band covers natural-history parameter uncertainty only: the specificity of
+ultrasound, the growth types and other fixed values are not resampled.
+
+```{r}
+#| label: counts
+cmps <- unique(tab$comparison)
+knitr::kable(
+  data.frame(
+    comparison = cmps,
+    rows = vapply(cmps, grp_n, integer(1)),
+    flags = vapply(cmps, grp_flag, integer(1))
+  ),
+  row.names = FALSE
+)
+```
+
+## Full table
+
+Flagged rows are marked `FLAG` in the first column.
+
+```{r}
+#| label: full-table
+show <- tab
+num <- c("model", "model_lo", "model_hi", "pred_lo", "pred_hi", "target")
+show[num] <- lapply(show[num], function(x) signif(x, 3))
+show <- cbind(flag = ifelse(show$status == "flag", "FLAG", ""), show)
+show$comparison <- sub("^stage_mix_", "sm_", show$comparison)
+show$comparison <- sub("_consistency|_share|_sensitivity", "", show$comparison)
+show <- show[c("flag", "comparison", "group", "quantity", num)]
+names(show) <- sub("^model", "mod", sub("^pred", "pr", names(show)))
+knitr::kable(show, row.names = FALSE)
+```
+
+## Predicted versus observed stage mix
+
+Points are the MLE prediction against the observed share.
+Thick bars are the parameter band and thin bars the predictive band.
+Points on the diagonal agree; flagged groups are red.
+
+```{r}
+#| label: stage-plot
+#| fig-width: 6
+#| fig-height: 6
+sm <- tab[grepl("^stage_mix", tab$comparison) & grepl("^share", tab$quantity), ]
+col <- ifelse(sm$status == "flag", "red3", "grey30")
+plot(
+  sm$target, sm$model,
+  xlim = c(0, 1), ylim = c(0, 1),
+  xlab = "Observed share", ylab = "Predicted share",
+  col = col, pch = 19
+)
+abline(0, 1, lty = 2)
+segments(sm$target, sm$pred_lo, sm$target, sm$pred_hi, col = col, lwd = 1)
+segments(sm$target, sm$model_lo, sm$target, sm$model_hi, col = col, lwd = 3)
+```
+
+## Interpretation of the flags
+
+```{r}
+#| label: flag-list
+knitr::kable(
+  flags[c("comparison", "group", "quantity")],
+  row.names = FALSE
+)
+```
+
+```{r}
+#| label: flag-counts
+#| include: false
+st <- tab[tab$comparison == "stage_mix_validation" & grepl("^share", tab$quantity), ]
+chi <- tab[tab$quantity == "chi-square predictive p", ]
+```
+
+**Stage mixes.**
+`r sum(st$status == "flag")` of `r nrow(st)` validation share rows are flagged on
+the predictive band, and `r sum(chi$status == "flag")` of `r nrow(chi)` groups
+fail the chi-square predictive test at p < 0.05.
+The in-sample groups were fitted, so a flag there is a misfit rather than a
+failed validation.
+uncertain: the validation groups differ from the fit groups in regime and
+modality, so a flag may reflect target definition rather than model error.
+
+**Worthington detection hazards.**
+`r grp_flag("worthington_consistency")` of `r grp_n("worthington_consistency")`
+rows are flagged.
+This is a consistency check only: Worthington calibrated to Huang, so agreement
+is not independent evidence, and the hazard unit is inferred.
+
+**False-positive ultrasound share.**
+`r grp_flag("false_positive_share")` of `r grp_n("false_positive_share")` rows are
+flagged.
+The band is degenerate because it does not depend on the fitted parameters, and
+the target follow-up and definition differ between studies.
+uncertain: the comparison is of limited value; a flag does not by itself imply
+the specificity is wrong.
+
+**Nathani sojourn.**
+Only the Pi-weighted mixture row carries a pass or flag status; per-type rows are
+context (`info`).
+The fit penalises the mixture towards the Nathani value, so agreement is
+partly by construction.
+
+**Exact-median sensitivity.**
+`r grp_flag("exact_median_sensitivity")` of `r grp_n("exact_median_sensitivity")`
+parameters move by more than their bootstrap SD when the likelihood uses exact
+order-statistic medians instead of the approximation.
+uncertain: a flag here marks sensitivity to the likelihood approximation, not a
+failure of the fit.

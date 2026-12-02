@@ -1,0 +1,95 @@
+---
+title: "Growth types: incidence shares and progression multipliers"
+date: today
+execute:
+  echo: false
+format:
+  html:
+    toc: true
+    embed-resources: true
+  pdf:
+    toc: true
+---
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("R", "growth_types.R"))
+options(width = 100)
+tab <- growth_table()
+stopifnot(all(abs(rowSums(tab[, c("Pi_Fast", "Pi_Int", "Pi_Slow")]) - 1) < 1e-12))
+base <- growth_types()
+pct <- function(x) sprintf("%.1f%%", 100 * x)
+```
+
+## Derivation
+
+Tumour volume doubling time (TVDT) band shares come from the Nathani 2021
+meta-analysis: `r BAND_N[["Fast"]]`, `r BAND_N[["Int"]]` and `r BAND_N[["Slow"]]`
+of `r BAND_TOTAL` tumours had a TVDT below `r CUT_LO` months, between `r CUT_LO`
+and `r CUT_HI` months, and above `r CUT_HI` months (Fast, Int, Slow).
+The observed shares are `r pct(PI_OBS[["Fast"]])`, `r pct(PI_OBS[["Int"]])` and
+`r pct(PI_OBS[["Slow"]])`.
+
+Progression rates scale as $p_{X,k} = 1 - (1 - p_X)^{\theta_k}$ with
+$\theta_\mathrm{Int} = 1$.
+Two ways give $\theta_k$:
+
+- **midpoint:** the ratio of band midpoints (`r MIDPOINTS[["Fast"]]`,
+  `r MIDPOINTS[["Int"]]` and `r MIDPOINTS[["Slow"]]` months; the open-ended bands
+  are inferred);
+- **lognormal:** a lognormal TVDT fitted exactly to the two outer band shares,
+  with $\theta_k$ the ratio of band-conditional median TVDTs.
+
+The lognormal fit is $\mu = `r sprintf("%.4f", LN_MU)`$ and
+$\sigma = `r sprintf("%.4f", LN_SIGMA)`$.
+The band-conditional median TVDTs (months) are:
+
+```{r}
+#| label: ln-medians
+knitr::kable(
+  data.frame(Band = names(LN_MEDIANS), Median_months = round(LN_MEDIANS, 3)),
+  row.names = FALSE
+)
+```
+
+## Variants
+
+Length bias: observed tumours are prevalent, so selection is proportional to
+sojourn time, which is proportional to $1/\theta$.
+The debiased shares are therefore $\pi_k \propto \pi_{\mathrm{obs},k}\,\theta_k$
+(inferred: sojourn proportional to $1/\theta_k$).
+The sensitivity grid crosses {lognormal, midpoint} with {debiased, observed}.
+The base is `midpoint observed`: the lognormal spread is inflated by
+between-study heterogeneity, and full length-bias correction over-corrects, so
+both are kept as sensitivity variants only.
+
+```{r}
+#| label: variants
+show <- tab
+show[-1] <- lapply(show[-1], function(x) round(x, 4))
+knitr::kable(show, row.names = FALSE)
+```
+
+The base values are Pi = `r sprintf("%.4f", base[["Pi_Fast"]])`,
+`r sprintf("%.4f", base[["Pi_Int"]])` and `r sprintf("%.4f", base[["Pi_Slow"]])`,
+with Theta_Fast = `r base[["Theta_Fast"]]` and Theta_Slow = `r base[["Theta_Slow"]]`.
+`Sojourn_mult` is the mean stage-0 sojourn multiplier $E[1/\theta_k]$ under Pi.
+
+## Lognormal versus the pooled mean
+
+```{r}
+#| label: ln-vs-pooled
+ln_median <- exp(LN_MU)
+ln_mean <- exp(LN_MU + LN_SIGMA^2 / 2)
+```
+
+The fitted lognormal has median `r sprintf("%.2f", ln_median)` and mean
+`r sprintf("%.2f", ln_mean)` months, against a pooled TVDT of
+`r sprintf("%.2f", POOLED_TVDT)` months.
+The pooled figure is a mean of study-level means and medians, not a
+patient-level mean or median, so a mismatch with the fitted distribution is
+expected and is not corrected here.
+
+uncertain: whether the lognormal shape is appropriate in the tails; only the two
+outer band shares constrain it, so the fit has no free check.
