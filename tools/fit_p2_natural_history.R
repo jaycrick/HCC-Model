@@ -49,6 +49,7 @@ suppressPackageStartupMessages({
 source(here::here("R", "setup.R"))
 source(here::here("R", "model_core.R"))
 source(here::here("R", "bootstrap.R"))
+source(here::here("R", "growth_types.R"))
 source(here::here("R", "calibration_p2.R"))
 if (!is.na(get_arg("--mixed-s"))) {
   P2_MIXED_S <- as.numeric(get_arg("--mixed-s"))

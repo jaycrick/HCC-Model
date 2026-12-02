@@ -45,16 +45,8 @@ P2_NH_SEED <- 20261202L
 
 # ----- Base parameters ---------------------------------------------------------
 
-# growth_types() from the paper-2 script, sourced silently (it prints only when
-# run directly, `sys.nframe() == 0`).
-p2_growth_types <- function(...) {
-  env <- new.env(parent = globalenv())
-  source(
-    here::here("papers", "stochastic", "analysis", "02_growth_types.R"),
-    local = env
-  )
-  env$growth_types(...)
-}
+# growth_types() lives in R/growth_types.R (sourced with the other R/ files).
+p2_growth_types <- function(...) growth_types(...)
 
 #' Base parameter list of the paper-2 fit.
 #'
