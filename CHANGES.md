@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased: paper 2 reports as Quarto (plan QR-v1), 2026-12-03
+
+No change to paper 1, `data/Parameters.csv` or the golden fixtures.
+
+- `R/growth_types.R` and `R/validate_nh.R` hold the logic of the old
+  `02_growth_types.R` and `03_validate_natural_history.R` (deleted);
+  `nh_validation_table()` and `nh_write_validation()` give the validation
+  table and its CSV (byte-identical to before).
+- `papers/stochastic/analysis/0[123]_*.qmd`: adherence, growth-type and
+  validation reports. `R/render_reports.R` renders them to self-contained HTML
+  and PDF in `output/reports/` from `run_all.R` (skipped if quarto or rmarkdown
+  is missing).
+- `rmarkdown` added to the dev group of `rproj.toml` (`rproj.lock` updated).
+- `.gitignore`: `.quarto/` and `*_files/`.
+
 ## Unreleased: paper 2 natural-history fit (plan NH-v1 S7), 2026-12-02
 
 No change to paper 1.

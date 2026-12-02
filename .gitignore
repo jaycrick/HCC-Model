@@ -403,3 +403,7 @@ TSWLatexianTemp*
 # in .rvenvlib instead.
 /.rvenv/
 # rig rvenv end
+
+# Quarto render artefacts
+.quarto/
+*_files/

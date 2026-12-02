@@ -7,7 +7,7 @@ and update the tables in the root README.
 
 Status: the adherence model and the natural-history parameters are fitted
 (`analysis/01_fit_adherence.R`, `tools/fit_p2_natural_history.R`) and validated
-(`analysis/03_validate_natural_history.R`); the scenario analyses are still to
+(`analysis/03_validate_natural_history.qmd`, helpers in `R/validate_nh.R`); the scenario analyses are still to
 come.
 
 Layout, following [`papers/2024-cancers`](../2024-cancers):
@@ -18,13 +18,15 @@ papers/stochastic/
 ├── run_all.R          # options(hcc.paper = "stochastic"), then the analyses in order
 ├── analysis/
 │   ├── 01_fit_adherence.R   # adherence fit, CIs, bootstrap, GOF, sensitivity
-│   ├── 02_growth_types.R    # growth-type shares and multipliers (Nathani 2021)
-│   └── 03_validate_natural_history.R   # validation table (output/validate_natural_history.csv)
+│   ├── 01_adherence_report.qmd   # adherence report (reads the 01 outputs)
+│   ├── 02_growth_types.qmd       # growth-type shares and multipliers (Nathani 2021)
+│   └── 03_validate_natural_history.qmd   # validation report (R/validate_nh.R)
 ├── data/              # this paper's Parameters CSVs and the aggregate adherence tables
 │   └── README.md      # how the tables were cleaned
 ├── data-derived/      # adherence_bootstrap.rds, calibration_resamples.rds, resampled_pars.rds,
 │                      # bootstrap_fit_diagnostics.rds (all regenerable, Git LFS)
-├── output/            # git-ignored (ledger, model comparison, sensitivity)
+├── output/            # git-ignored (ledger, model comparison, sensitivity,
+│                      # validate_natural_history.csv, reports/ with HTML and PDF)
 └── figures/           # git-ignored
 ```
 
@@ -184,7 +186,7 @@ Paper 2 extends the 7-state model (Cirrhosis, BCLC 0-D, Mortality) in three
 ways. All additions are optional parameters with neutral defaults, so paper 1
 stays a special case (bit-identical at the defaults).
 
-**Growth types** (`growth_types()` in `analysis/02_growth_types.R`; both
+**Growth types** (`growth_types()` in `R/growth_types.R`; report `analysis/02_growth_types.qmd`; both
 engines). A person who develops HCC is drawn into one of three types, Fast,
 Int or Slow, with shares `Pi_Fast`, `Pi_Int`, `Pi_Slow` (sum 1), and keeps that
 type until the end of the model (the type is fixed at onset). The base is the
@@ -376,8 +378,8 @@ tests, but no longer produces the paper 2 parameters.
 
 ## Validation
 
-`analysis/03_validate_natural_history.R` writes
-`output/validate_natural_history.csv` (git-ignored; also run by `run_all.R`),
+`nh_write_validation()` (`R/validate_nh.R`, called by `run_all.R`) writes
+`output/validate_natural_history.csv` (git-ignored),
 with a pass or flag status per comparison: stage mixes for the held-out groups
 (Cheng, Lim, Haq, Hui) and in-sample, the fitted `Sym_X` against Worthington's
 detection hazards, the false-positive share, the stage-0 sojourn by type, and

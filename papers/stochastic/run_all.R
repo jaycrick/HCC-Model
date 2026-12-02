@@ -5,7 +5,9 @@
 #
 # Uses only the committed aggregate table data/adherence_counts.csv (and its
 # sensitivity variants); the raw data are not needed. The adherence bootstrap
-# in data-derived/ is reused if present; --bootstrap reruns it.
+# in data-derived/ is reused if present; --bootstrap reruns it. The Quarto
+# reports (analysis/*.qmd) are rendered to output/reports/ when quarto and
+# rmarkdown are installed.
 
 options(hcc.paper = "stochastic")
 library(here)
@@ -15,7 +17,26 @@ paper_dir <- here("papers", "stochastic")
 message("==> Running 01_fit_adherence.R ...")
 source(file.path(paper_dir, "analysis", "01_fit_adherence.R"))
 
-message("==> Running 03_validate_natural_history.R ...")
-source(file.path(paper_dir, "analysis", "03_validate_natural_history.R"))
+message("==> Writing the natural-history validation CSV ...")
+suppressPackageStartupMessages({
+  library(hypogeom)
+  library(DescTools)
+})
+for (f in c(
+  "setup",
+  "model_core",
+  "bootstrap",
+  "growth_types",
+  "calibration_p2",
+  "validate_nh",
+  "render_reports"
+)) {
+  source(here("R", paste0(f, ".R")))
+}
+tab <- nh_write_validation()
+message(sprintf("    %d rows, %d flags.", nrow(tab), sum(tab$status == "flag")))
 
-message("==> Done. Figures written to ", file.path(paper_dir, "figures"))
+message("==> Rendering the Quarto reports (HTML and PDF) ...")
+render_reports()
+
+message("==> Done. Reports in ", file.path(paper_dir, "output", "reports"))
