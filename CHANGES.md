@@ -1,5 +1,30 @@
 # Changes
 
+## Unreleased: paper 2 natural-history fit (plan NH-v1 S7), 2026-12-02
+
+No change to paper 1.
+
+- `tools/fit_p2_natural_history.R`: multi-start MLE of `nll_p2()` over ten
+  free parameters, Hessian, profile likelihoods and a parametric bootstrap
+  (B = 500, seed `P2_NH_SEED`), writing `data-derived/p2_nh_fit.rds` (LFS).
+  Options `--free`, `--exclude`, `--mixed-s`, `--pilot`, `--stage`.
+- `nll_p2()` takes data overrides (`meds`, `dx`, `mix_counts`), `exclude`
+  (stage-mix groups) and `nathani_centre`; `p2_z_to_par()` and
+  `p2_par_to_z()` order `Sens_*` and `Sym_*` by stage (Amendment 5).
+- `data/Parameters.csv`: new POINT/LOWER/UPPER for `p_0`..`p_D`, `Sens_0`,
+  `Sens_A`, `Sym_A`..`Sym_C` (the old rows are in
+  `data/Parameters_nh_previous.csv`); `Sens_B` stays 0.84. New rows: `Pi_Fast`,
+  `Pi_Int`, `Pi_Slow`, `Theta_Fast`, `Theta_Slow`, `Mu_bg`, `Mu_0`..`Mu_C`,
+  `Conf_p`. `Parameters_sources.csv` updated. Cheng 2018 is held out
+  (Amendment 6); the bootstrap resamples the Nathani centre (Amendment 7);
+  `p_D` limits are the profile interval.
+- Paper 2 README: the calibration section describes the new likelihood.
+- `analysis/01_fit_adherence.R` (run by `run_all.R`) keeps the paper-2 fitted
+  rows (now including `Sym_C`), the paper-2-only rows and their sources when it
+  rebuilds `Parameters.csv`; before, a `run_all.R` run reverted them.
+- `Conf_p` range is 0.36-1 (0.36 from Huang 2018's 1.6-month median work-up).
+- Tests: `test-fit-p2.R` (overrides, exclude, ordering maps).
+
 ## Unreleased: paper 2 calibration (Hong 52/156, reproducible bootstrap)
 
 No change to paper 1: its calibration data, resamples, fits, CSVs and every

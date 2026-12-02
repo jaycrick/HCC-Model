@@ -39,6 +39,10 @@ P2_MU_BG <- 0.00168
 P2_NATHANI_CENTRE <- 16.2
 P2_NATHANI_SD <- 0.35
 
+# Seed of the paper-2 parametric bootstrap (tools/fit_p2_natural_history.R),
+# with the RNG kind RESAMPLE_RNG_KIND.
+P2_NH_SEED <- 20261202L
+
 # ----- Base parameters ---------------------------------------------------------
 
 # growth_types() from the paper-2 script, sourced silently (it prints only when
@@ -275,8 +279,18 @@ p2_stage_mix_pred <- function(par, base = p2_base_params(), s = P2_MIXED_S) {
 }
 
 # Weighted multinomial NLL over the fit rows of a p2_stage_mix_pred() frame.
-p2_stage_mix_nll <- function(pred) {
+# `counts` (optional) replaces the observed counts of the fit rows, in row order.
+# `exclude` (optional) drops fit groups named "dataset|group" before anything else
+# (so `counts` then refers to the remaining fit rows).
+p2_stage_mix_nll <- function(pred, counts = NULL, exclude = NULL) {
   pred <- pred[pred$use == "fit", ]
+  if (length(exclude) > 0) {
+    pred <- pred[!paste(pred$dataset, pred$group, sep = "|") %in% exclude, ]
+  }
+  if (!is.null(counts)) {
+    stopifnot(length(counts) == nrow(pred))
+    pred$count <- counts
+  }
   key <- paste(pred$dataset, pred$group)
   tot <- 0
   for (g in unique(key)) {
@@ -299,7 +313,8 @@ P2_TERMS <- c("medians", "khalili", "stage_mix", "nathani")
 #'              absorption probabilities `sum_k Pi_k end_state_probs(...)`;
 #'   stage_mix  weighted multinomials of `p2_stage_mix_pred()` (fit rows). Hong
 #'              NS is in this term, so the analytic pr_d_alpha is not used here;
-#'   nathani    -dnorm(log S, log 16.2, 0.35, log = TRUE), S = sum_k Pi_k / p_0k;
+#'   nathani    -dnorm(log S, log centre, 0.35, log = TRUE), S = sum_k Pi_k / p_0k,
+#'              centre 16.2 months unless `nathani_centre` is given;
 #'   hong_analytic  the paper-1 Hong binomial with Sym_B = SYM_B_RATIO * Sym_A
 #'              (par Sym_B and Sym_C are ignored there), for the paper-1
 #'              equivalence only.
@@ -315,6 +330,14 @@ P2_TERMS <- c("medians", "khalili", "stage_mix", "nathani")
 #' @param median_lik  "dOrder" or "exact" (`loglik_medians_p2()`).
 #' @param base        Base parameter list.
 #' @param s           Programme share of the mixedNS regime.
+#' @param meds        NULL (observed medians) or five stage medians (bootstrap).
+#' @param dx          NULL (observed `calibration_data$dx`) or a replacement
+#'   named vector (Dx_0, Dx_A, Dx_sym_early, n_early, n_sym).
+#' @param mix_counts  NULL (observed) or replacement counts for the fit rows of
+#'   the stage-mix targets, in row order.
+#' @param exclude     NULL, or "dataset|group" keys of stage-mix fit groups to drop.
+#' @param nathani_centre  Centre (months) of the Nathani stage-0 sojourn term;
+#'   the bootstrap replaces it with a draw (plan NH-v1 Amendment 7).
 #' @return Scalar NLL, or NaN if any parameter is outside [0, 1]; attribute
 #'   "terms" is a named vector of the term values.
 nll_p2 <- function(
@@ -323,7 +346,12 @@ nll_p2 <- function(
   types = TRUE,
   median_lik = "dOrder",
   base = p2_base_params(),
-  s = P2_MIXED_S
+  s = P2_MIXED_S,
+  meds = NULL,
+  dx = NULL,
+  mix_counts = NULL,
+  exclude = NULL,
+  nathani_centre = P2_NATHANI_CENTRE
 ) {
   if (is.null(names(par))) {
     names(par) <- P2_PAR_NAMES
@@ -337,6 +365,12 @@ nll_p2 <- function(
     base[TYPE_THETA_NAMES] <- list(1, 1)
   }
   cal <- calibration_data_for("stochastic")
+  if (!is.null(meds)) {
+    cal$stage$med <- meds
+  }
+  if (!is.null(dx)) {
+    cal$dx <- dx
+  }
   pi_k <- unlist(base[TYPE_PI_NAMES])
   theta <- c(base$Theta_Fast, 1, base$Theta_Slow)
   keep <- pi_k > 0
@@ -388,16 +422,182 @@ nll_p2 <- function(
   }
   if ("stage_mix" %in% terms) {
     b <- base
-    out["stage_mix"] <- p2_stage_mix_nll(p2_stage_mix_pred(par, b, s))
+    out["stage_mix"] <- p2_stage_mix_nll(
+      p2_stage_mix_pred(par, b, s),
+      mix_counts,
+      exclude
+    )
   }
   if ("nathani" %in% terms) {
     sojourn <- sum(pi_k / vapply(par_types, function(p) p[[1]], numeric(1)))
     out["nathani"] <- -dnorm(
       log(sojourn),
-      log(P2_NATHANI_CENTRE),
+      log(nathani_centre),
       P2_NATHANI_SD,
       log = TRUE
     )
   }
   structure(sum(out), terms = out)
+}
+
+# ----- Helpers for the fit and the bootstrap (tools/fit_p2_natural_history.R) ----
+
+#' Per-type stage probabilities and weights of a paper-2 parameter vector.
+#'
+#' The same construction as inside `nll_p2()` (`scale_type_p()` on p_0..p_C, p_D
+#' unscaled; types with Pi = 0 dropped).
+#'
+#' @param par   Named vector over `P2_PAR_NAMES`.
+#' @param base  Base parameter list.
+#' @return List: `types` (list of p_0..p_D vectors) and `w` (type weights Pi).
+p2_par_types <- function(par, base = p2_base_params()) {
+  pi_k <- unlist(base[TYPE_PI_NAMES])
+  theta <- c(base$Theta_Fast, 1, base$Theta_Slow)
+  keep <- pi_k > 0
+  types <- lapply(theta[keep], function(th) {
+    unlist(scale_type_p(as.list(par[STAGE_P_NAMES]), th))
+  })
+  list(types = types, w = pi_k[keep])
+}
+
+#' Pi-weighted Khalili absorption probabilities (Dx_0 and Dx_A cells).
+#'
+#' @inheritParams p2_par_types
+#' @return Numeric vector of `end_state_probs()`, mixed over types.
+p2_absorb <- function(par, base = p2_base_params()) {
+  pt <- p2_par_types(par, base)
+  Reduce(
+    `+`,
+    Map(
+      function(p, w) {
+        w *
+          end_state_probs(
+            likelihood_matrix(p[[1]], p[[2]], par[["Sens_0"]], par[["Sens_A"]]),
+            par[["Sens_0"]]
+          )
+      },
+      pt$types,
+      pt$w
+    )
+  )
+}
+
+# ----- Ordered detection parameters (plan Amendment 5) ----------------------------
+
+# Chains ordered by stage, highest last: Sens_0 <= ... <= Sens_D and
+# Sym_A <= ... <= Sym_D. The p_X are not ordered.
+P2_CHAINS <- list(
+  c("Sens_0", "Sens_A", "Sens_B", "Sens_C", "Sens_D"),
+  c("Sym_A", "Sym_B", "Sym_C", "Sym_D")
+)
+P2_UB <- 1 - 1e-6
+
+#' Bounds of the unconstrained coordinates z of the free parameters.
+#'
+#' @param free  Names of the free parameters.
+#' @return List with `lo` and `hi` (named numeric). p_X: z = qlogis(p / P2_UB)
+#'   in [1e-3, 1 - 1e-6]; chain members (a ratio coordinate): [1e-6, 1 - 1e-6].
+p2_z_bounds <- function(free) {
+  lo <- ifelse(free %in% STAGE_P_NAMES, qlogis(1e-3 / P2_UB), qlogis(1e-6))
+  list(lo = setNames(lo, free), hi = setNames(rep(qlogis(P2_UB), length(free)), free))
+}
+
+# Walk the chains top-down. For each free chain member give its upper neighbour
+# value U (the member above, free or fixed; 1 above the top) and L, the value of
+# the nearest fixed member below it (0 if none). `vals` holds values of all
+# chain members, in the order of the chain.
+p2_chain_info <- function(chain, free, vals) {
+  n <- length(chain)
+  is_free <- chain %in% free
+  U <- c(vals[-1], 1)
+  L <- vapply(
+    seq_len(n),
+    function(i) {
+      below <- which(!is_free & seq_len(n) < i)
+      if (length(below) == 0) 0 else vals[max(below)]
+    },
+    numeric(1)
+  )
+  list(is_free = is_free, U = U, L = L)
+}
+
+#' Free parameters from unconstrained coordinates.
+#'
+#' p_X: `P2_UB * plogis(z)`. A free member of a Sens or Sym chain lies between
+#' the nearest fixed member below it (`L`, 0 if none) and the member above it
+#' (`U`): `L + (U - L) * plogis(z)`, computed top-down from the fixed values,
+#' so the chains stay ordered (a ratio chain when `L = 0`). z is clamped to the
+#' bounds of `p2_z_bounds()` and chain values are floored at 1e-6.
+#'
+#' @param z      Named z over `free`.
+#' @param free   Free parameter names.
+#' @param fixed  Named vector of values of every non-free parameter of the chains
+#'   (Sens_0..Sens_D, Sym_A..Sym_D).
+#' @return Named vector of the free parameters on the natural scale.
+p2_z_to_par <- function(z, free, fixed) {
+  b <- p2_z_bounds(free)
+  if (is.null(names(z))) {
+    names(z) <- free
+  }
+  z <- pmin(pmax(z[free], b$lo), b$hi)
+  out <- setNames(rep(NA_real_, length(free)), free)
+  px <- free %in% STAGE_P_NAMES
+  out[px] <- P2_UB * plogis(z[px])
+  for (chain in P2_CHAINS) {
+    vals <- setNames(rep(NA_real_, length(chain)), chain)
+    vals[!chain %in% free] <- fixed[chain[!chain %in% free]]
+    for (i in rev(seq_along(chain))) {
+      if (chain[i] %in% free) {
+        up <- if (i == length(chain)) 1 else vals[[i + 1]]
+        below <- which(!chain %in% free & seq_along(chain) < i)
+        lo <- if (length(below) == 0) 0 else vals[[max(below)]]
+        vals[[i]] <- max(lo + (up - lo) * plogis(z[[chain[i]]]), 1e-6)
+        out[[chain[i]]] <- vals[[i]]
+      }
+    }
+  }
+  out
+}
+
+#' Inverse of `p2_z_to_par()` (ratios clamped into [1e-6, 1 - 1e-6]).
+#'
+#' @param par  Named natural-scale values over `free`.
+#' @inheritParams p2_z_to_par
+#' @return Named z over `free`.
+p2_par_to_z <- function(par, free, fixed) {
+  par <- par[free]
+  z <- setNames(rep(NA_real_, length(free)), free)
+  px <- free %in% STAGE_P_NAMES
+  z[px] <- qlogis(pmin(pmax(par[px] / P2_UB, 1e-6), P2_UB))
+  for (chain in P2_CHAINS) {
+    vals <- ifelse(chain %in% free, par[chain], fixed[chain])
+    info <- p2_chain_info(chain, free, vals)
+    for (i in which(info$is_free)) {
+      r <- (vals[[i]] - info$L[[i]]) / (info$U[[i]] - info$L[[i]])
+      z[[chain[i]]] <- qlogis(pmin(pmax(r, 1e-6), P2_UB))
+    }
+  }
+  z
+}
+
+#' Feasible natural-scale interval of one free parameter, given the other free
+#' parameters are free too: between the nearest fixed member below (or 0) and the
+#' nearest fixed member above (or 1) of its chain; p_X: [1e-3, 1 - 1e-6].
+#' Used to clip the profile grids.
+#'
+#' @param nm     Parameter name.
+#' @inheritParams p2_z_to_par
+#' @return c(lo, hi), strictly inside the interval by 1e-6.
+p2_feasible <- function(nm, free, fixed) {
+  if (nm %in% STAGE_P_NAMES) {
+    return(c(1e-3, P2_UB))
+  }
+  chain <- P2_CHAINS[[which(vapply(P2_CHAINS, function(ch) nm %in% ch, logical(1)))]]
+  i <- match(nm, chain)
+  fx <- !chain %in% free
+  below <- which(fx & seq_along(chain) < i)
+  above <- which(fx & seq_along(chain) > i)
+  lo <- if (length(below) == 0) 0 else fixed[[chain[max(below)]]]
+  hi <- if (length(above) == 0) 1 else fixed[[chain[min(above)]]]
+  c(lo + 1e-6, hi - 1e-6)
 }

@@ -329,12 +329,12 @@ conf_rows <- data.frame(
   stringsAsFactors = FALSE
 )
 p2 <- rbind(p2, conf_rows)
-# Calibrated rows: paper 2 has its own calibration (Hong 52/156, reproducible
-# bootstrap; see README "Calibration"). tools/refit_calibration.R --paper
-# stochastic writes them into this paper's Parameters.csv; keep them here
-# instead of paper 1's values. Run the refit before this script on a fresh
-# checkout without that file.
-cal_rows_p2 <- c(STAGE_P_NAMES, "Sens_0", "Sens_A", "Sym_A", "Sym_B")
+# Calibrated rows: paper 2 has its own calibration (natural-history fit, plan
+# NH-v1 S7; see README "Calibration"). tools/fit_p2_natural_history.R writes
+# them into this paper's Parameters.csv; keep them here instead of paper 1's
+# values, together with paper-2-only rows (growth types, mortality, Conf_p)
+# that the paper-1 rebuild does not produce. Their sources are kept likewise.
+cal_rows_p2 <- c(STAGE_P_NAMES, "Sens_0", "Sens_A", "Sym_A", "Sym_B", "Sym_C")
 cal_note <- paste0(
   "; paper 2 refit: Hong 2018 52 of 156 staged non-participants (paper 1: ",
   "158; audit H2), resamples from tools/make_calibration_resamples.R ",
@@ -347,6 +347,8 @@ if (file.exists(p2_path)) {
   j_cal <- match(cal_rows_p2, old2$PARAMETER)
   stopifnot(!anyNA(i_cal), !anyNA(j_cal))
   p2[i_cal, c("POINT", "LOWER", "UPPER")] <- old2[j_cal, c("POINT", "LOWER", "UPPER")]
+  extra_p2 <- old2[!old2$PARAMETER %in% p2$PARAMETER, names(p2)]
+  p2 <- rbind(p2, extra_p2)
 } else {
   warning(
     "no paper-2 Parameters.csv: calibrated rows copied from paper 1; ",
@@ -484,7 +486,22 @@ src2 <- rbind(src1[seq_len(min(j_old) - 1), ], adh_src, src1[-seq_len(max(j_old)
 src2 <- rbind(src2, new_src[!new_src$PARAMETER %in% ADH_PAR_NAMES, ])
 k_cal <- match(cal_rows_p2, src2$PARAMETER)
 stopifnot(!anyNA(k_cal))
-src2$SOURCE[k_cal] <- paste0(src2$SOURCE[k_cal], cal_note)
+src2_path <- paper_path("data", "Parameters_sources.csv")
+old_src2 <- if (file.exists(src2_path)) {
+  read.csv(src2_path, colClasses = "character")
+}
+keep_src <- if (is.null(old_src2)) {
+  character(0)
+} else {
+  setdiff(p2$PARAMETER, src2$PARAMETER)
+}
+if (!is.null(old_src2) && all(c(cal_rows_p2, keep_src) %in% old_src2$PARAMETER)) {
+  src2[k_cal, ] <- old_src2[match(cal_rows_p2, old_src2$PARAMETER), names(src2)]
+  src2 <- rbind(src2, old_src2[match(keep_src, old_src2$PARAMETER), names(src2)])
+} else {
+  src2$SOURCE[k_cal] <- paste0(src2$SOURCE[k_cal], cal_note)
+}
+stopifnot(identical(src2$PARAMETER, p2$PARAMETER))
 write_csv_bom(src2, paper_path("data", "Parameters_sources.csv"), bom = FALSE)
 chk <- unlist(load_params(paper_path("data", "Parameters.csv"))[ADH_PAR_NAMES])
 stopifnot(all(chk >= 0), abs(sum(chk[ADH_PI_NAMES]) - 1) < 1e-8)

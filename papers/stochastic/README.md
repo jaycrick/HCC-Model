@@ -176,36 +176,97 @@ rates while due, not probabilities per scheduled scan.
 
 ## Calibration of progression and detection parameters
 
-The eight likelihood parameters (`p_0`..`p_D`, `Sens_0`, `Sens_A`, `Sym_A`;
-`Sym_B = 8 * Sym_A`) use paper 1's likelihood and data, with one change:
-the Hong 2018 symptomatic-detection binomial is **52 of 156**, not 52 of 158
-(`CALIBRATION_N_SYM` in `R/bootstrap.R`; audit H2 in
-`literature/calibration_audit.md`). The 2 non-participants without a BCLC
-stage are dropped as missing. Paper 1 keeps 158, so its results are unchanged.
+Paper 2 fits ten parameters (`p_0`..`p_D`, `Sens_0`, `Sens_A`, `Sym_A`,
+`Sym_B`, `Sym_C`) by maximum likelihood with `nll_p2()` (`R/calibration_p2.R`).
+The growth-type mixture, the competing mortality and the stage-at-diagnosis
+data are part of the likelihood, so the values are not comparable with
+paper 1's eight-parameter fit (plan NH-v1, S6 and S7).
 
-The bootstrap is reproducible from the repository, unlike paper 1's (whose
-2024 HPC resamples are kept as an irreplaceable input):
+### Likelihood terms
 
-1. `Rscript tools/make_calibration_resamples.R --paper stochastic` fits the
-   point MLE (`fit_mle(list(NM_START, PUBLISHED_MLE))`, deterministic), then
-   draws 10,000 parametric bootstrap resamples with
-   `resample_calibration_inputs()` (paper 1's recipe: stage medians from the
-   fitted hypo-geometric model, counts from the observed proportions), seed
-   `RESAMPLE_SEED[["stochastic"]]` = 20261201 and RNG kind
-   `RESAMPLE_RNG_KIND` set explicitly. It writes
-   `data-derived/calibration_resamples.rds`; the attribute `recipe` records
-   seed, generating parameters, data, RNG kind and R version. The draws use
-   only base R (`rgeom`, `rbinom`, `median`). Two runs give byte-identical
-   files, and `test-likelihood.R` regenerates the first 50 resamples from the
-   recipe.
-2. `Rscript tools/refit_calibration.R --paper stochastic --cores 10` refits
-   the point MLE and every resample (no random numbers; the result does not
-   depend on `--cores`). It writes `data-derived/resampled_pars.rds`,
-   `data-derived/bootstrap_fit_diagnostics.rds` and the calibrated rows of
-   `data/Parameters.csv` (POINT = MLE, LOWER/UPPER = bootstrap 2.5/97.5%).
-   There are no HPC estimates to start from, so each resample is polished
-   from the point MLE, with a Nelder-Mead fallback from the point MLE and
-   `NM_START`, and a 200-resample multi-start audit.
+1. **Stage medians (Giannini 2015).** Order-statistic likelihood of the five
+   stage medians, as in paper 1, but each stage's time distribution is a
+   mixture of hypo-geometric distributions over the three growth types
+   (weights `Pi_*`, progression rates `p_0`..`p_C` scaled by `Theta_*`).
+   `median_lik = "dOrder"` is the paper-1 form; `"exact"` is the exact discrete
+   order-statistic pmf (finding F15). Refitting with `"exact"` moves `p_D` by
+   about +0.02 and the others by 0.01 or less.
+2. **Khalili 2015.** The two binomials for stage 0 and A at diagnosis under
+   surveillance, with absorption probabilities mixed over the types.
+3. **Stage at diagnosis.** Weighted multinomials of the stage mix in the
+   studies in `data/stage_mix_targets.csv` (rows with `use = fit`: Huang S and
+   NS, Hong S and NS). The model prediction comes from one call of
+   `screen_cohort_due_mat()` per regime: none, consistent 6-monthly US (with
+   and without AFP), the adherence-class programme, and `mixedNS`, a share
+   `s = P2_MIXED_S` (0.2) of programme behaviour among non-participants. Hong
+   non-surveillance replaces paper 1's analytic Hong term. The plausible range
+   of `s` is about 0.1 to 0.4; `s = 0` is infeasible because Huang NS has
+   stage-0 diagnoses while `Sym_0 = 0`.
+4. **Nathani 2021 penalty.** A lognormal penalty on the mixture-mean stage-0
+   sojourn, centre 16.2 months, log-scale SD 0.35.
+
+Cheng 2018 (thesis) is held out of the fit and used for validation, together
+with Lim, Haq and Hui (plan Amendment 6): with it in the fit, `p_0` doubles
+and the mean stage-0 sojourn falls to 7.6 months against 16.2 in Nathani,
+while the model still misses its stage mix, so the conflict is more likely
+staging practice than biology (uncertain).
+
+### Free and fixed parameters
+
+- Free: `p_0`..`p_D`, `Sens_0`, `Sens_A`, `Sym_A`, `Sym_B`, `Sym_C`.
+- Fixed: `Sens_B = 0.84` (the profile is flat over the whole of [0, 1]; plan
+  F11), `Sens_C`, `Sens_D`, `Sym_0 = 0`, `Sym_D = 1`, the growth types
+  (`Pi_*`, `Theta_*`, from `growth_types()`), `Mu_bg = 0.00168` per month,
+  `Mu_0..Mu_C = 0`, `Conf_p = 1`.
+- **Ordering (plan Amendment 5).** `Sens_0 <= Sens_A <= Sens_B <= Sens_C <=
+  Sens_D` and `Sym_A <= Sym_B <= Sym_C <= Sym_D = 1`. In the fit these are a
+  downward ratio chain on unconstrained coordinates (`p2_z_to_par()`), for
+  example `Sens_A = Sens_B * plogis(z)`. `nll_p2()` itself works on the natural
+  scale. The `p_X` are not ordered.
+
+### Estimates and intervals
+
+`tools/fit_p2_natural_history.R` writes `data-derived/p2_nh_fit.rds` (Git LFS,
+regenerable). POINT is the multi-start MLE (8 starts, Nelder-Mead then
+L-BFGS-B, all to the same optimum). LOWER and UPPER in `data/Parameters.csv`
+are the 2.5% and 97.5% percentiles of a parametric bootstrap of B = 500
+(seed `P2_NH_SEED` = 20261202, `RESAMPLE_RNG_KIND`): each replicate draws
+the Giannini medians from the fitted mixture, Khalili's counts, and the
+stage-mix counts from the fitted multinomials, and refits from the MLE. The
+Nathani centre is also resampled per replicate, `exp(N(log S_hat, 0.35))`
+with `S_hat` the fitted sojourn (plan Amendment 7); with it fixed, every
+replicate was pulled to the same sojourn and the intervals were too narrow.
+
+Exceptions to the bootstrap percentile:
+
+- `p_D`: the stage-D median sits on the 4/5-month integer boundary, so the
+  bootstrap is bimodal and one-sided; LOWER and UPPER are the profile
+  interval (change in NLL of 1.92).
+- `Sens_A` UPPER (0.84) is the ordering bound `Sens_A <= Sens_B`.
+- `p_B` UPPER (0.999998) is the upper bound; 6.2% of refits sit at it.
+
+Identification: the Hessian condition number is about 3,300 on the natural
+scale (180 on the unconstrained scale). The smallest eigenvalue loads on
+`p_B`, `p_C`, `Sym_B` and `Sym_C`, so `p_B` and `p_C` are weakly identified;
+they have wide profile intervals (0.23-0.93 and 0.24-0.71), and `Sens_B` is
+not identified at all (hence fixed). The stage-mix part of the likelihood
+depends on `s`, whose plausible range is 0.1 to 0.4.
+
+### Rerunning
+
+    Rscript tools/fit_p2_natural_history.R --cores 8          # all stages
+    Rscript tools/fit_p2_natural_history.R --stage fit|profile|bootstrap
+
+Options: `--free`, `--exclude "dataset|group"`, `--mixed-s`, `--B`,
+`--pilot`, `--out`. On 8 cores the multi-start fit takes about 12 minutes,
+the profiles (9 points plus both ends of each range) about 42 minutes, and
+the B = 500 bootstrap about 4.5 hours. A rerun with the same flags gives a
+byte-identical file. Copy the fitted values into `data/Parameters.csv` by
+hand (`param_rows` in the file); the previous rows are in
+`data/Parameters_nh_previous.csv`. The earlier paper-1-form calibration
+(`tools/make_calibration_resamples.R`, `tools/refit_calibration.R`) remains
+for the paper 1 comparison and the `calibration_resamples.rds` regression
+tests, but no longer produces the paper 2 parameters.
 
 ## Confirmatory test after a positive ultrasound
 

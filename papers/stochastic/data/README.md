@@ -131,5 +131,8 @@ Bias notes (F10):
 - Non-surveillance groups include non-cirrhotic people and undiagnosed cirrhosis, which likely biases Sym_X low.
 - Hong has no BCLC 0 category, so stage 0 sits in A/B.
 
-Use (F9): Huang, Hong and Cheng (HCV only, down-weighted to 0.5; thesis, US + AFP, liberal D staging) are fitted.
-Lim 2025 (Asia-Pacific, mixed aetiology, only the 0/A share reported), Haq 2021 (UK) and Hui 2024 (single network, high uptake) are held out for validation.
+Use (F9): Huang and Hong are fitted.
+Cheng (HCV only; thesis, US + AFP, liberal D staging) was planned as a down-weighted fit target but is held out for validation (2026-12-01): the fit could not reproduce its stage mix (8% stage 0, 20% D) and it pulled the stage-0 sojourn to 7.6 months against Nathani's 16.2.
+Lim 2025 (Asia-Pacific, mixed aetiology, only the 0/A share reported), Haq 2021 (UK) and Hui 2024 (single network, high uptake) are also held out for validation.
+
+The mixedNS share s needs s > 0: with s = 0 and Sym_0 = 0 the model cannot produce the stage-0 diagnoses seen in Huang NS, so the sensitivity range for s is about 0.1-0.4, not 0-0.4.
