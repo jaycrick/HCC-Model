@@ -15,4 +15,7 @@ paper_dir <- here("papers", "stochastic")
 message("==> Running 01_fit_adherence.R ...")
 source(file.path(paper_dir, "analysis", "01_fit_adherence.R"))
 
+message("==> Running 03_validate_natural_history.R ...")
+source(file.path(paper_dir, "analysis", "03_validate_natural_history.R"))
+
 message("==> Done. Figures written to ", file.path(paper_dir, "figures"))
