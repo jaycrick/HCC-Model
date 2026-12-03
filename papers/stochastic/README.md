@@ -326,6 +326,9 @@ staging practice than biology (uncertain).
   F11), `Sens_C`, `Sens_D`, `Sym_0 = 0`, `Sym_D = 1`, the growth types
   (`Pi_*`, `Theta_*`, from `growth_types()`), `Mu_bg = 0.00168` per month,
   `Mu_0..Mu_C = 0`, `Conf_p = 1`.
+- The natural-history fit was run at `Spec_US` 0.95. A point refit at 0.99
+  moves every estimate by under 0.1 bootstrap SD (largest `Sens_0`, 0.021 SD),
+  so the fit and intervals were not rerun (plan NH-v1 S10).
 - **Ordering (plan Amendment 5).** `Sens_0 <= Sens_A <= Sens_B <= Sens_C <=
   Sens_D` and `Sym_A <= Sym_B <= Sym_C <= Sym_D = 1`. In the fit these are a
   downward ratio chain on unconstrained coordinates (`p2_z_to_par()`), for
@@ -396,10 +399,14 @@ uncertainty only. Flags, not hidden:
   0/A 64% against 78% observed), while Haq adherent is over-predicted (78%
   against 53%).
 - **False positives.** The per-person probability of at least one
-  false-positive US is 21-41% in the model against 8% (Cheng) and 18% (Hui),
-  because `Spec_US` is 0.95 per scan. Cheng implies about 0.993 per scan
-  (inferred, uncertain). The band is degenerate here (`Spec_US` is not
-  resampled).
+  false-positive US is 10% (consistent6) and 6% (programme) against 8% (Cheng),
+  and 9% and 5% against 18% (Hui). The band is the `Spec_US` range 0.97 to
+  0.995 per scan at the MLE (5-27% for Cheng, consistent6), because the share
+  does not depend on the fitted parameters. Cheng passes in both regimes, but the band is wide, so a pass is weak evidence; Hui
+  programme is flagged. Hui counts any new non-HCC lesion, broader than a
+  positive scan, so the model is expected to be below it (uncertain: how far).
+  Before S10 `Spec_US` was 0.95 per scan and the shares were 21-41%. The
+  literature values were per patient over years of follow-up, not per scan.
 - **Sym_C against Worthington** is flagged (0.414 against 0.117 per month),
   but Worthington pools C and D, so it is not like-for-like. The comparison
   is also not independent: Worthington was calibrated to Huang (F12), and
@@ -412,7 +419,7 @@ uncertainty only. Flags, not hidden:
   context only.
 
 Passing in-sample rows are not independent evidence, because those groups were
-fitted. The follow-up items (`Spec_US`, overdispersion in the non-surveillance
+fitted. The follow-up items (overdispersion in the non-surveillance
 groups) are listed in `literature/recommendations.md` (update 2026-12-03).
 
 ## Confirmatory test after a positive ultrasound

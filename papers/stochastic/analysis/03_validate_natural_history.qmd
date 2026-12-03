@@ -33,7 +33,11 @@ n_draw <- nrow(readRDS(
 )$boot$draws)
 flags <- tab[tab$status == "flag", ]
 base_spec <- p2_base_params()$Spec_US
-cheng_spec <- 0.993 # per scan implied by Cheng 2018 (calibration audit G-9, inferred)
+fp <- tab[tab$comparison == "false_positive_share", ]
+spec_csv <- here::here("papers", "stochastic", "data", "Parameters.csv")
+spec_lo <- load_params(spec_csv, "LOWER")$Spec_US
+spec_hi <- load_params(spec_csv, "UPPER")$Spec_US
+pc <- function(x) sprintf("%.0f%%", 100 * x)
 grp_n <- function(cmp) sum(tab$comparison == cmp)
 grp_flag <- function(cmp) sum(tab$comparison == cmp & tab$status == "flag")
 ```
@@ -154,13 +158,21 @@ is not independent evidence, and the hazard unit is inferred.
 **False-positive ultrasound share.**
 `r grp_flag("false_positive_share")` of `r grp_n("false_positive_share")` rows are
 flagged.
-The band is degenerate because it does not depend on the fitted parameters, and
-the target follow-up and definition differ between studies.
-This is an open High item (calibration audit G-9, reopened): ultrasound
-specificity of `r base_spec` per scan compounds over repeated scans, and Cheng
-implies about `r cheng_spec` per scan (inferred).
-uncertain: the comparison is of limited value; a flag does not by itself imply
-the specificity is wrong.
+The band is the `Spec_US` range `r spec_lo` to `r spec_hi` per scan (point
+`r base_spec`) at the MLE, because the share does not depend on the fitted
+parameters.
+The Spec_US issue (calibration audit G-9) was addressed in S10: the literature
+values were per patient over years of follow-up, and the model now uses
+`r base_spec` per scan.
+The model shares are `r pc(fp$model[1])` and `r pc(fp$model[2])` against Cheng
+(`r pc(fp$target[1])`), and `r pc(fp$model[3])` and `r pc(fp$model[4])` against
+Hui (`r pc(fp$target[3])`), for the consistent6 and programme regimes.
+Cheng lies inside the band in both regimes.
+Hui's target counts any new non-HCC lesion, which is broader than a positive
+scan, so the model is expected to be below it.
+uncertain: how far below; the programme-regime row is still flagged.
+The target follow-up and definition also differ between studies, so a flag does
+not by itself imply the specificity is wrong.
 
 **Nathani sojourn.**
 Only the Pi-weighted mixture row carries a pass or flag status; per-type rows are

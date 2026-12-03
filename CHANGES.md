@@ -1,5 +1,25 @@
 # Changes
 
+## Unreleased: Spec_US per scan (plan NH-v1 S10), 2026-12-03
+
+- Tzartzeva's specificity is per patient over follow-up, not per scan; so are
+  the Cheng and Yoon values. `calibration_targets.csv` now tags the basis of
+  each Spec_US row.
+- `Spec_US` is 0.99 (0.97-0.995) per attended scan in the paper-2
+  `Parameters.csv` (was 0.95, 0.88-0.98).
+- Refit check: a point refit at 0.99 gave NLL 58.291 (was 58.448). Every
+  parameter moved by under 0.1 bootstrap SD (largest `Sens_0`, +0.0014, 0.021
+  SD; all others 0.015 SD or less). The committed fit and the intervals of the
+  fitted rows are kept and were not rerun.
+- `R/validate_nh.R`: the false-positive band is the `Spec_US` LOWER-UPPER range
+  at the MLE (the share does not depend on the fitted parameters), no longer a
+  degenerate bootstrap band. CSV columns are unchanged; a test checks
+  `model_lo < model < model_hi`.
+- False-positive shares (Cheng/Hui) before: consistent6 41%/37%, programme
+  25%/21%, all four rows flagged. After: consistent6 10%/9%, programme 6%/5%
+  against targets 8% and 18%; three pass, Hui programme is flagged (Hui counts
+  any new non-HCC lesion, so below is expected; uncertain how far).
+
 ## Unreleased: paper 2 reports as Quarto (plan QR-v1), 2026-12-03
 
 No change to paper 1, `data/Parameters.csv` or the golden fixtures.

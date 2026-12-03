@@ -17,8 +17,9 @@
 # "pass" if the target lies inside the model's 95% band (2.5 and
 # 97.5% quantiles over the bootstrap parameter draws of the S7 fit); else
 # "flag". Items 1 to 4 use the MLE as the model value. Band = natural-history
-# parameter uncertainty only: Spec_US, the growth types and the other fixed
-# values are not resampled; the parameter band adds no observed-count error.
+# parameter uncertainty only: the growth types and the other fixed values are
+# not resampled; the parameter band adds no observed-count error. Exception:
+# the false-positive band (item 3) is the Spec_US LOWER-UPPER range at the MLE.
 #
 # Deterministic (the only RNG is the seeded predictive simulation).
 # nh_validation_table() returns the table; nh_write_validation() writes
@@ -251,18 +252,22 @@ nh_validation_table <- function() {
   }
 
   # 3. False-positive share ---------------------------------------------------
+  spec_csv <- here::here("papers", "stochastic", "data", "Parameters.csv")
+  spec_band <- c(
+    LOWER = load_params(spec_csv, "LOWER")$Spec_US,
+    UPPER = load_params(spec_csv, "UPPER")$Spec_US
+  )
   fp_targets <- list(
     list("Cheng", 71, 0.08, "CHE18-usSpec", "5.9 y"),
     list("Hui", 56, 0.183, "HUI24-newlesC", "4.7 y")
   )
   for (ft in fp_targets) {
     fp0 <- nh_fp_prob(par, base, ft[[2]])
-    fp_b <- t(vapply(
-      seq_len(n_draw),
-      function(b) nh_fp_prob(draw_par(b), base, ft[[2]]),
-      numeric(2)
-    ))
-    fp_band <- nh_band(fp_b)
+    # Lower Spec_US gives the higher share.
+    fp_lo_b <- replace(base, "Spec_US", spec_band[["LOWER"]])
+    fp_hi_b <- replace(base, "Spec_US", spec_band[["UPPER"]])
+    fp_at <- cbind(nh_fp_prob(par, fp_lo_b, ft[[2]]), nh_fp_prob(par, fp_hi_b, ft[[2]]))
+    fp_band <- cbind(apply(fp_at, 1, min), apply(fp_at, 1, max))
     for (rg in names(fp0)) {
       rows[[length(rows) + 1]] <- nh_row(
         "false_positive_share",
@@ -276,9 +281,12 @@ nh_validation_table <- function() {
         paste0(
           "Spec_US ",
           base$Spec_US,
-          " per scan from the CSV (fixed); band is degenerate: only Cirrhosis people ",
-          "can be false positives and their exit depends on p_HCC and Mu_bg, not ",
-          "on the fitted parameters; horizon ",
+          " per scan (POINT); band is the Spec_US range ",
+          spec_band[["LOWER"]],
+          "-",
+          spec_band[["UPPER"]],
+          " per scan at the MLE, the fitted parameters do not affect the share; ",
+          "horizon ",
           ft[[2]],
           " months; target follow-up and definition differ (",
           if (ft[[1]] == "Cheng") {

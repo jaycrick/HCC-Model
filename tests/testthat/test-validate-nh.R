@@ -50,3 +50,10 @@ test_that("chi-square helpers", {
   expect_equal(nh_chisq(c(10, 20), c(15, 15)), 25 / 15 * 2)
   expect_equal(nh_pred_p(2, c(1, 2, 3, 4)), 0.75)
 })
+
+test_that("false-positive share lies strictly inside its Spec_US band", {
+  tab <- nh_validation_table()
+  fp <- tab[tab$comparison == "false_positive_share", ]
+  expect_equal(nrow(fp), 4)
+  expect_true(all(fp$model_lo < fp$model & fp$model < fp$model_hi))
+})

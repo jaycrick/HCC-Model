@@ -244,7 +244,7 @@ Implementation: branch `stochastic/natural-history-mixture`, steps S1-S8 (growth
 | R-S7-8 | Medium | `p_D` integer-median bimodality | Profile interval used for `p_D` |
 | R-S7-9 | Medium | `p_B` and `p_C` weakly identified; 6.2% of `p_B` refits at the bound | Documented (`Parameters_sources.csv`, README) |
 | R-S7-11 | High | `run_all.R` reverted the CSVs | Fixed |
-| R-S8-2 | High (addressed) | `Spec_US` 0.95 per scan gives 21-41% of people with at least one false positive, against 8% (Cheng) and 18% (Hui) | Addressed in S10: Spec_US 0.99 per scan (validation result pending). Validation after S10: TBD. Cause: per-patient values used as per-scan (calibration audit G-9; inferred) |
+| R-S8-2 | Medium (addressed; residual uncertainty) | `Spec_US` 0.95 per scan gives 21-41% of people with at least one false positive, against 8% (Cheng) and 18% (Hui) | Addressed in S10: Spec_US 0.99 per scan. Validation after S10: shares 10%/6% (Cheng, 8%: inside the band, pass) and 9%/5% (Hui, 18%: programme flagged); Hui counts any new non-HCC lesion, so the model is expected to be below it (uncertain how far). Point refit at 0.99: NLL 58.291 (was 58.448), every parameter under 0.1 bootstrap SD, so the fit was kept. Cause: per-patient values used as per-scan (calibration audit G-9; inferred) |
 | R-S8-3 | Medium (open) | Early-stage detection transfers poorly between cohorts (Lim S under-predicted, Haq adherent over-predicted) | Open |
 | R-S8-4 | Medium (open) | The non-surveillance groups conflict (Huang NS vs Hong NS) | Open: consider overdispersion, for example a Dirichlet-multinomial |
 
