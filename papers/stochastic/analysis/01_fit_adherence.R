@@ -323,9 +323,9 @@ p2 <- rbind(p1[seq_len(min(i_old) - 1), ], new_rows, p1[-seq_len(max(i_old)), ])
 # base case until the Sens_X recalibration (spec Sec. 5).
 conf_rows <- data.frame(
   PARAMETER = c("Spec_US", paste0("Sens_Conf_", STAGE_IDS), "Spec_Conf", "Conf_delay"),
-  POINT = c("0.95", rep("1", 5), "0.98", "1"),
-  LOWER = c("0.88", rep("1", 5), "0.92", "0"),
-  UPPER = c("0.98", rep("1", 5), "1", "1"),
+  POINT = c("0.99", rep("1", 5), "0.98", "1"),
+  LOWER = c("0.97", rep("1", 5), "0.92", "0"),
+  UPPER = c("0.995", rep("1", 5), "1", "1"),
   stringsAsFactors = FALSE
 )
 p2 <- rbind(p2, conf_rows)
@@ -425,8 +425,8 @@ conf_src <- data.frame(
     paste0(
       "Literature, ",
       rec_ref,
-      " (target_ids HUI24-specinf, YOO20-usSpecScan, ",
-      "YOO20-usSpec, EAS25-usSpec, TZA18-specProsp, UYE19-spec, MAR18-fp)"
+      " (target_ids HUI24-specinf, CHE18-usSpecScan, TZA18-specScanInf, ",
+      "YOO20-usSpecScan)"
     ),
     paste0(
       "Scenario only, ",
@@ -463,7 +463,8 @@ conf_src <- data.frame(
   TABLE_REF = c(
     paste(
       "Specificity of one attended ultrasound for HCC; default 1 if absent;",
-      "range 0.88-0.98"
+      "range 0.97-0.995 per attended scan; literature per-patient values",
+      "converted (recommendations.md R6)"
     ),
     sprintf(sens_conf_note, "0.65", "0.58-0.76"),
     sprintf(sens_conf_note, "0.79", "0.70-0.88"),

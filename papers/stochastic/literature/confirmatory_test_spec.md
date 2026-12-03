@@ -164,6 +164,8 @@ STAGE_IDS)` next to `STAGE_SENS_NAMES`; scalar names `Spec_US`, `Spec_Conf`,
 | `Spec_Conf` | P(confirmatory test clears a Cirrhosis person) | 1 | 0.9-1 (uncertain) | CT/MRI specificity for HCC diagnosis in cirrhosis; fraction of false-positive recalls given an LR-4/LR-M or biopsy |
 | `Conf_delay` | Months from positive US to confirmatory test | 0 | {0, 1} only (integer) | Time from positive US to confirmatory imaging (median, IQR, share within the same calendar month), Australian and guideline targets |
 
+Note (2026-12-03): base value is now 0.99 (0.97-0.995) per attended scan, replacing the earlier 0.85-1 working range; see recommendations.md R6.
+
 Identifiability constraint (section 5): in paper 2, `Sens_Conf_X = 1` until a
 recalibration.
 Default-equivalence check: with `Spec_US = Spec_Conf = 1`, `Sens_Conf_X = 1`

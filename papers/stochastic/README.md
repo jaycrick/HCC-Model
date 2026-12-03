@@ -432,7 +432,7 @@ the original code path runs and results are bit-identical.
 
 | Name | Default | Paper 2 base | Meaning |
 |------|---------|--------------|---------|
-| `Spec_US` | 1 | 0.95 (0.88-0.98) | P(US negative) per attended US in a person without HCC |
+| `Spec_US` | 1 | 0.99 (0.97-0.995) | P(US negative) per attended US in a person without HCC (per attended scan, not per patient) |
 | `Sens_Conf_0` .. `Sens_Conf_D` | 1 | 1 | P(confirmatory test diagnoses HCC), by true stage |
 | `Spec_Conf` | 1 | 0.98 (0.92-1) | P(confirmatory test clears a person without HCC) |
 | `Conf_delay` | 0 | 1 (0 or 1) | Months from positive US to the confirmatory test (Huang 2018: median 1.6 months) |
