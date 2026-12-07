@@ -41,6 +41,7 @@ The observed shares are `r pct(PI_OBS[["Fast"]])`, `r pct(PI_OBS[["Int"]])` and
 
 Progression rates scale as $p_{X,k} = 1 - (1 - p_X)^{\theta_k}$ with
 $\theta_\mathrm{Int} = 1$.
+@fig-progression plots the transform for each $\theta_k$.
 Two ways give $\theta_k$:
 
 - **midpoint:** the ratio of band midpoints (`r MIDPOINTS[["Fast"]]`,
@@ -48,6 +49,51 @@ Two ways give $\theta_k$:
   are inferred);
 - **lognormal:** a lognormal TVDT fitted exactly to the two outer band shares,
   with $\theta_k$ the ratio of band-conditional median TVDTs.
+
+```{r}
+#| label: fig-progression
+#| fig-width: 6
+#| fig-height: 3.5
+#| fig-cap: "Progression probability of a growth type against the baseline monthly probability. Solid lines: midpoint (base); dashed lines: lognormal. The Int curve (theta = 1) is the identity. Legend entries give theta."
+th_mid <- growth_theta("midpoint")
+th_ln <- growth_theta("lognormal")
+curve_lab <- c(
+  Fast_mid = paste0("Fast, midpoint (", sprintf("%.2f", th_mid[["Fast"]]), ")"),
+  Slow_mid = paste0("Slow, midpoint (", sprintf("%.2f", th_mid[["Slow"]]), ")"),
+  Int = paste0("Int (", sprintf("%.2f", th_mid[["Int"]]), ")"),
+  Fast_ln = paste0("Fast, lognormal (", sprintf("%.2f", th_ln[["Fast"]]), ")"),
+  Slow_ln = paste0("Slow, lognormal (", sprintf("%.2f", th_ln[["Slow"]]), ")")
+)
+spec <- data.frame(
+  curve = names(curve_lab),
+  theta = c(th_mid[["Fast"]], th_mid[["Slow"]], th_mid[["Int"]],
+            th_ln[["Fast"]], th_ln[["Slow"]]),
+  band = c("Fast", "Slow", "Int", "Fast", "Slow"),
+  lty = c("solid", "solid", "solid", "dashed", "dashed")
+)
+p_grid <- seq(0, 0.2, length.out = 201)
+prog <- do.call(rbind, lapply(seq_len(nrow(spec)), function(i) {
+  data.frame(p = p_grid, y = 1 - (1 - p_grid)^spec$theta[i], curve = spec$curve[i])
+}))
+prog$curve <- factor(prog$curve, levels = names(curve_lab))
+ggplot(prog, aes(p, y, colour = curve, linetype = curve)) +
+  geom_line(linewidth = 0.8) +
+  scale_colour_manual(
+    values = setNames(BAND_COLS[spec$band], spec$curve), labels = curve_lab
+  ) +
+  scale_linetype_manual(
+    values = setNames(spec$lty, spec$curve), labels = curve_lab
+  ) +
+  scale_x_continuous(limits = c(0, 0.2), expand = c(0.01, 0)) +
+  scale_y_continuous(limits = c(0, 0.7), breaks = seq(0, 0.7, 0.1)) +
+  labs(
+    x = "Baseline monthly probability p",
+    y = expression(1 - (1 - p)^theta),
+    colour = NULL, linetype = NULL
+  ) +
+  theme_hcc(base_size = 10) +
+  theme(legend.key.width = grid::unit(1.8, "lines"))
+```
 
 The lognormal fit is $\mu = `r sprintf("%.4f", LN_MU)`$ and
 $\sigma = `r sprintf("%.4f", LN_SIGMA)`$.
