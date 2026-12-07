@@ -28,6 +28,11 @@ BAND_COLS <- c(Fast = "#B2182B", Int = "#F4A582", Slow = "#2166AC")
 X_MAX <- 30
 ln_mode <- exp(LN_MU - LN_SIGMA^2)
 ln_tail <- 1 - plnorm(X_MAX, LN_MU, LN_SIGMA)
+# variant display names, top to bottom in the variant figures
+vlev <- c("midpoint observed (base)", "midpoint debiased",
+          "lognormal observed", "lognormal debiased")
+var_name <- trimws(gsub("\\s+", " ", tab$variant))
+stopifnot(setequal(var_name, vlev))
 ```
 
 ## Derivation
@@ -58,32 +63,28 @@ Two ways give $\theta_k$:
 th_mid <- growth_theta("midpoint")
 th_ln <- growth_theta("lognormal")
 curve_lab <- c(
-  Fast_mid = paste0("Fast, midpoint (", sprintf("%.2f", th_mid[["Fast"]]), ")"),
-  Slow_mid = paste0("Slow, midpoint (", sprintf("%.2f", th_mid[["Slow"]]), ")"),
-  Int = paste0("Int (", sprintf("%.2f", th_mid[["Int"]]), ")"),
   Fast_ln = paste0("Fast, lognormal (", sprintf("%.2f", th_ln[["Fast"]]), ")"),
+  Fast_mid = paste0("Fast, midpoint (", sprintf("%.2f", th_mid[["Fast"]]), ")"),
+  Int = paste0("Int (", sprintf("%.2f", th_mid[["Int"]]), ")"),
+  Slow_mid = paste0("Slow, midpoint (", sprintf("%.2f", th_mid[["Slow"]]), ")"),
   Slow_ln = paste0("Slow, lognormal (", sprintf("%.2f", th_ln[["Slow"]]), ")")
 )
 spec <- data.frame(
   curve = names(curve_lab),
-  theta = c(th_mid[["Fast"]], th_mid[["Slow"]], th_mid[["Int"]],
-            th_ln[["Fast"]], th_ln[["Slow"]]),
-  band = c("Fast", "Slow", "Int", "Fast", "Slow"),
-  lty = c("solid", "solid", "solid", "dashed", "dashed")
+  theta = c(th_ln[["Fast"]], th_mid[["Fast"]], th_mid[["Int"]],
+            th_mid[["Slow"]], th_ln[["Slow"]]),
+  band = c("Fast", "Fast", "Int", "Slow", "Slow"),
+  lty = c("dashed", "solid", "solid", "solid", "dashed")
 )
 p_grid <- seq(0, 0.2, length.out = 201)
 prog <- do.call(rbind, lapply(seq_len(nrow(spec)), function(i) {
   data.frame(p = p_grid, y = 1 - (1 - p_grid)^spec$theta[i], curve = spec$curve[i])
 }))
-prog$curve <- factor(prog$curve, levels = names(curve_lab))
+prog$curve <- factor(prog$curve, levels = names(curve_lab), labels = curve_lab)
 ggplot(prog, aes(p, y, colour = curve, linetype = curve)) +
   geom_line(linewidth = 0.8) +
-  scale_colour_manual(
-    values = setNames(BAND_COLS[spec$band], spec$curve), labels = curve_lab
-  ) +
-  scale_linetype_manual(
-    values = setNames(spec$lty, spec$curve), labels = curve_lab
-  ) +
+  scale_colour_manual(values = setNames(BAND_COLS[spec$band], curve_lab[spec$curve])) +
+  scale_linetype_manual(values = setNames(spec$lty, curve_lab[spec$curve])) +
   scale_x_continuous(limits = c(0, 0.2), expand = c(0.01, 0)) +
   scale_y_continuous(limits = c(0, 0.7), breaks = seq(0, 0.7, 0.1)) +
   labs(
@@ -196,6 +197,52 @@ both are kept as sensitivity variants only.
 show <- tab
 show[-1] <- lapply(show[-1], function(x) round(x, 4))
 knitr::kable(show, row.names = FALSE)
+```
+
+@fig-pi-variants shows the shares and growth multipliers of each variant.
+
+```{r}
+#| label: fig-pi-variants
+#| fig-width: 6
+#| fig-height: 3.2
+#| fig-cap: "Incidence shares Pi of the Fast, Int and Slow growth types for each variant. The base variant has the heavier outline. The numbers to the right of each bar are Theta_Fast and Theta_Slow."
+long <- do.call(rbind, lapply(names(BAND_COLS), function(b) {
+  data.frame(name = var_name, band = b, share = tab[[paste0("Pi_", b)]])
+}))
+long$name <- factor(long$name, levels = rev(vlev))
+long <- long[order(long$name, match(long$band, names(BAND_COLS))), ]
+long$band <- factor(long$band, levels = rev(names(BAND_COLS)))
+long$right <- ave(long$share, long$name, FUN = cumsum)
+long$mid <- long$right - long$share / 2
+long$lab <- ifelse(long$share >= 0.06, pct(long$share), "")
+long$txt <- ifelse(long$band == "Int", "black", "white")
+long$is_base <- grepl("(base)", long$name, fixed = TRUE)
+theta_txt <- data.frame(
+  name = factor(var_name, levels = rev(vlev)),
+  lab = paste0("Fast ", sprintf("%.2f", tab$Theta_Fast), "\nSlow ",
+               sprintf("%.2f", tab$Theta_Slow))
+)
+ggplot(long, aes(share, name)) +
+  geom_col(aes(fill = band, colour = is_base, linewidth = is_base),
+           width = 0.7) +
+  geom_text(aes(x = mid, label = lab), size = 3,
+            family = "serif", colour = long$txt) +
+  geom_text(data = theta_txt, aes(x = 1.02, y = name, label = lab),
+            hjust = 0, size = 3, family = "serif", lineheight = 0.9,
+            inherit.aes = FALSE) +
+  annotate("text", x = 1.02, y = length(vlev) + 0.65, label = "Theta",
+           hjust = 0, size = 3, family = "serif", fontface = "bold") +
+  scale_fill_manual(values = BAND_COLS, breaks = names(BAND_COLS)) +
+  scale_colour_manual(values = c(`TRUE` = "black", `FALSE` = "grey30"),
+                      guide = "none") +
+  scale_linewidth_manual(values = c(`TRUE` = 1.2, `FALSE` = 0.3),
+                         guide = "none") +
+  scale_x_continuous(labels = scales::percent, breaks = seq(0, 1, 0.25),
+                     expand = c(0, 0)) +
+  coord_cartesian(xlim = c(0, 1), clip = "off") +
+  labs(x = "Share of incidence", y = NULL, fill = NULL) +
+  theme_hcc(base_size = 10) +
+  theme(legend.position = "bottom", plot.margin = margin(14, 70, 5, 5))
 ```
 
 The base values are Pi = `r sprintf("%.4f", base[["Pi_Fast"]])`,
