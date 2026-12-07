@@ -20,6 +20,14 @@ tab <- growth_table()
 stopifnot(all(abs(rowSums(tab[, c("Pi_Fast", "Pi_Int", "Pi_Slow")]) - 1) < 1e-12))
 base <- growth_types()
 pct <- function(x) sprintf("%.1f%%", 100 * x)
+library(ggplot2)
+source(here::here("R", "plot_theme.R"))
+# Ref: Nathani 2021, Fig 2: range of study-level mean TVDT (months)
+STUDY_MEAN_RANGE <- c(2.2, 11.3)
+BAND_COLS <- c(Fast = "#B2182B", Int = "#F4A582", Slow = "#2166AC")
+X_MAX <- 30
+ln_mode <- exp(LN_MU - LN_SIGMA^2)
+ln_tail <- 1 - plnorm(X_MAX, LN_MU, LN_SIGMA)
 ```
 
 ## Derivation
@@ -51,6 +59,75 @@ knitr::kable(
   data.frame(Band = names(LN_MEDIANS), Median_months = round(LN_MEDIANS, 3)),
   row.names = FALSE
 )
+```
+
+@fig-ln-density shows the fitted lognormal density with the three bands shaded.
+The markers below it compare the band summaries used for $\theta_k$.
+
+```{r}
+#| label: fig-ln-density
+#| fig-width: 6
+#| fig-height: 4
+#| fig-cap: !expr 'paste0("Fitted lognormal TVDT density (months) with the Fast, Int and Slow bands shaded. The curve is exactly identified by the two outer band shares, so the agreement between the shaded areas and the reported shares holds by construction and is not a test of fit. The mode (", sprintf("%.2f", ln_mode), " months) is not constrained by data. Marker rows below the curve: band-conditional medians of the lognormal (open circles), band midpoints used by the base (filled circles), and the pooled TVDT (black point) with the range of study-level means (segment).")'
+stopifnot(all(abs(
+  diff(c(0, plnorm(c(CUT_LO, CUT_HI), LN_MU, LN_SIGMA), 1)) - PI_OBS
+) < 1e-8))
+edges <- c(0, CUT_LO, CUT_HI, X_MAX)
+dens <- do.call(rbind, lapply(1:3, function(i) {
+  x <- c(seq(edges[i], edges[i] + 1, length.out = 200)[-200],
+         seq(edges[i] + 1, edges[i + 1], length.out = 300))
+  x <- sort(unique(pmax(pmin(x, edges[i + 1]), 1e-4)))
+  data.frame(x = x, y = dlnorm(x, LN_MU, LN_SIGMA), band = names(BAND_COLS)[i])
+}))
+dens$band <- factor(dens$band, levels = names(BAND_COLS))
+peak <- dlnorm(ln_mode, LN_MU, LN_SIGMA)
+row_y <- -peak * c(pooled = 0.45, mid = 0.30, med = 0.15)
+band_x <- c(Fast = 0.15, Int = 3.4, Slow = 12)
+band_y <- peak * c(Fast = 1.17, Int = 0.62, Slow = 0.42)
+labs_df <- data.frame(
+  x = band_x, y = band_y, band = names(band_x),
+  lab = c(
+    paste0("Fast\nn = ", BAND_N[["Fast"]], "\n", pct(PI_OBS[["Fast"]])),
+    paste0("Int\nn = ", BAND_N[["Int"]], ", ", pct(PI_OBS[["Int"]])),
+    paste0("Slow: n = ", BAND_N[["Slow"]], ", ", pct(PI_OBS[["Slow"]]),
+           "\n(incl. tail beyond ", X_MAX, " months)")
+  )
+)
+mk <- data.frame(
+  x = c(LN_MEDIANS, MIDPOINTS), band = rep(names(BAND_COLS), 2),
+  y = rep(row_y[c("med", "mid")], each = 3),
+  kind = rep(c("med", "mid"), each = 3)
+)
+ggplot() +
+  geom_area(data = dens, aes(x, y, fill = band), colour = "grey20",
+            linewidth = 0.3) +
+  geom_vline(xintercept = c(CUT_LO, CUT_HI), linetype = "dashed") +
+  geom_text(data = labs_df, aes(x, y, label = lab), hjust = 0, size = 3.3,
+            family = "serif", lineheight = 0.9) +
+  annotate("text", x = X_MAX, y = peak * 0.2, hjust = 1, size = 3.3,
+           family = "serif",
+           label = paste0(pct(ln_tail), " of mass lies\nbeyond ", X_MAX,
+                          " months")) +
+  geom_point(data = subset(mk, kind == "med"), aes(x, y, colour = band),
+             shape = 1, size = 3, stroke = 1) +
+  geom_point(data = subset(mk, kind == "mid"), aes(x, y, colour = band),
+             shape = 16, size = 3) +
+  annotate("segment", x = STUDY_MEAN_RANGE[1], xend = STUDY_MEAN_RANGE[2],
+           y = row_y[["pooled"]], yend = row_y[["pooled"]]) +
+  annotate("point", x = POOLED_TVDT, y = row_y[["pooled"]], size = 3) +
+  scale_fill_manual(values = BAND_COLS) +
+  scale_colour_manual(values = BAND_COLS) +
+  scale_x_continuous(breaks = c(0, CUT_LO, CUT_HI, 12, 20, X_MAX),
+                     limits = c(0, X_MAX), expand = c(0.01, 0)) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0.02, 0.12)),
+    breaks = c(row_y, pretty(c(0, peak), n = 3)),
+    labels = c("Pooled (range of\nstudy means)", "Midpoints (base)",
+               "Lognormal medians", pretty(c(0, peak), n = 3))
+  ) +
+  labs(x = "TVDT (months)", y = "Density") +
+  theme_hcc(base_size = 10) +
+  theme(legend.position = "none", panel.grid.minor = element_blank())
 ```
 
 ## Variants
