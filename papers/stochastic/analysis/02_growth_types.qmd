@@ -250,6 +250,36 @@ The base values are Pi = `r sprintf("%.4f", base[["Pi_Fast"]])`,
 with Theta_Fast = `r base[["Theta_Fast"]]` and Theta_Slow = `r base[["Theta_Slow"]]`.
 `Sojourn_mult` is the mean stage-0 sojourn multiplier $E[1/\theta_k]$ under Pi.
 
+@fig-sojourn-mult shows `Sojourn_mult` for each variant.
+
+```{r}
+#| label: fig-sojourn-mult
+#| fig-width: 6
+#| fig-height: 3
+#| fig-cap: "Mean stage-0 sojourn multiplier E[1/theta] under Pi for each variant. A value of 1 means no change from a single growth type; below 1 the mean sojourn is shorter, above 1 longer. Filled points: midpoint; open points: lognormal. The base is labelled."
+soj <- data.frame(
+  name = factor(var_name, levels = rev(vlev)),
+  value = tab$Sojourn_mult,
+  filled = grepl("^midpoint", var_name)
+)
+ggplot(soj, aes(value, name)) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_segment(aes(x = 1, xend = value, yend = name), colour = "grey20") +
+  geom_point(aes(shape = filled), size = 3.5, stroke = 1, colour = "grey10") +
+  geom_text(aes(label = sprintf("%.2f", value),
+                hjust = ifelse(value >= 1, -0.6, 1.6)),
+            size = 3, family = "serif") +
+  annotate("text", x = 1.02, y = length(vlev) + 0.55, label = "no change",
+           size = 3, family = "serif", hjust = 0) +
+  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), guide = "none") +
+  scale_x_continuous(expand = c(0, 0)) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 0.9))) +
+  coord_cartesian(xlim = c(0, max(soj$value) * 1.15), clip = "off") +
+  labs(x = "Mean stage-0 sojourn multiplier", y = NULL) +
+  theme_hcc(base_size = 10) +
+  theme(plot.margin = margin(14, 8, 5, 5))
+```
+
 ## Lognormal versus the pooled mean
 
 ```{r}
