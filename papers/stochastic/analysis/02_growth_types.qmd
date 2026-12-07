@@ -58,7 +58,7 @@ knitr::kable(
 Length bias: the debiasing assumes sojourn-proportional sampling, so that the
 debiased shares are $\pi_k \propto \pi_{\mathrm{obs},k}\,\theta_k$ (sojourn
 proportional to $1/\theta_k$).
-This is an assumption, not Nathani's correction (plan NH-v1 Amendment 3).
+This is an assumption, not Nathani's correction.
 uncertain: Nathani describe selection by treatment (aggressive tumours are less
 often imaged twice), and some older studies exclude stable tumours, which biases
 the other way; neither effect is quantified.
