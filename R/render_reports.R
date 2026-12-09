@@ -1,16 +1,18 @@
 # File R/render_reports.R
-# Render the paper-2 Quarto reports to self-contained HTML and PDF (plan QR-v1
-# D5). Skips with a message if quarto or rmarkdown is missing; a failed render
-# is an error.
+# Render the paper-2 Quarto reports to self-contained HTML and PDF. Skips with a
+# message if quarto or rmarkdown is missing; a failed render is an error.
+# Ref: MODEL_NOTES N-24.
 
 # Paths of the paper-2 report sources, in run order.
 report_sources <- function(dir = here::here("papers", "stochastic", "analysis")) {
   file.path(
     dir,
     c(
+      "00_quickstart.qmd",
       "01_adherence_report.qmd",
       "02_growth_types.qmd",
-      "03_validate_natural_history.qmd"
+      "03_validate_natural_history.qmd",
+      "S1_bayesian_model.qmd"
     )
   )
 }

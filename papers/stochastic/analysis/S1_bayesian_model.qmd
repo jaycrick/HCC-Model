@@ -1,0 +1,844 @@
+---
+title: "Supplement S1: outline of a full Bayesian model of the calibration"
+date: today
+execute:
+  echo: false
+format:
+  html:
+    toc: true
+    number-sections: true
+    embed-resources: true
+  pdf:
+    toc: true
+    number-sections: true
+    classoption: landscape
+    fontsize: 9pt
+    geometry: margin=1.5cm
+---
+
+```{r}
+#| label: setup
+#| include: false
+options(hcc.paper = "stochastic", width = 100)
+suppressPackageStartupMessages({
+  library(hypogeom)
+  library(DescTools)
+  library(ggplot2)
+})
+for (f in c(
+  "setup", "model_core", "bootstrap", "tvdt_fit", "growth_types", "calibration_p2", "fit_p2",
+  "validate_nh", "plot_theme"
+)) {
+  source(here::here("R", paste0(f, ".R")))
+}
+num <- function(x, d = 2) sprintf(paste0("%.", d, "f"), x)
+
+studies <- tvdt_studies()
+subset_ids <- c("rich_2020_primary_viral", "rich_2020_primary_nonviral")
+main <- studies[!studies$id %in% subset_ids, ]
+with_cuts <- main[!is.na(main$cut1), ]
+base_set <- with_cuts[with_cuts$hcv_majority & with_cuts$include, ]
+fit <- fit_tvdt(base_set)
+M <- fit$est[[1]]
+tau <- fit$est[[2]]
+sigma <- fit$est[[3]]
+```
+
+This document is a design outline.
+It describes a model that is not implemented.
+Statements about the calibration are in the present tense and describe the code as it is;
+statements about the Bayesian model are in the conditional.
+Assumptions are marked `inferred:` and doubts `uncertain:`.
+
+## Purpose and summary {#sec-purpose}
+
+The calibration of the natural-history model runs in two levels.
+Level 1 turns per-study tumour volume doubling time (TVDT) data into three growth types
+($\pi_k$, $\theta_k$).
+Level 2 fits ten natural-history parameters by maximum likelihood with the types held fixed.
+Each stage passes a point estimate to the next, so the spread of the first stage does not
+reach the second.
+A full Bayesian model would place both levels in one probability model, with priors on
+every unknown, and would carry the uncertainty of each quantity through to the model outputs.
+The sections below state the model, its relation to the existing fit
+(the level-1 fit is a parametric empirical Bayes analysis), the computational routes and
+the checks.
+
+The base level-1 set has `r fit$n_studies` study rows and `r fit$n_tumours` tumours, so
+the between-study spread $\tau$ rests on few units.
+This is the main reason the plug-in treatment under-states uncertainty.
+
+: Treatment of each quantity. {#tbl-summary}
+
+| Quantity | Calibration as it is | Bayesian model |
+|:--------------|:------------------------------|:----------------------------------|
+| Pooled log-location $M$, spread $\tau$, within-study spread $\sigma$ | Maximum marginal likelihood; profile intervals reported, not propagated | Posterior with weakly informative priors; $\tau$ prior matters |
+| Study spread | One common $\sigma$ | Study-specific $\sigma_i$ with a population of log-spreads |
+| Length-bias exponent $\kappa$ | Self-consistent value, stored | Selection weight computed from the natural-history parameters, or a prior on $\kappa$ |
+| Aetiology shift | Ratio of two reported medians, point value | Contrast $\delta$ with a posterior and a transfer weight $w$ with a prior |
+| Types $\pi_k$, $\theta_k$ | Fixed numbers | Deterministic functions of the posterior draw (or a continuous frailty) |
+| Stage-0 sojourn penalty | Lognormal penalty, centre and SD fixed | Likelihood or prior from the meta-analysis, with its heterogeneity |
+| Ultrasound sensitivities | Fixed, or fitted with a flat profile | Random-effects meta-analytic priors on the logit scale |
+| Non-surveillance stage mix | Multinomial, conflicting groups fit poorly | Dirichlet-multinomial overdispersion |
+| Adherence classes (shares, attendance rates) | Latent-class fit to an aggregate attendance table; bootstrap intervals, point values passed on | Own likelihood, posterior kept as a module that feeds the stage-mix likelihood |
+| Mortality, work-up, test specificity, other inputs | Point values, ranges used in scenarios | Priors from published estimates and intervals where a range exists; scenarios where none does |
+| Output uncertainty | Parametric bootstrap of level 2 given fixed types | Posterior predictive draws of both levels |
+
+## The calibration as a sequence of plug-in steps {#sec-plugin}
+
+The calibration has five steps.
+Each fixes a quantity at an estimate and passes it on.
+
+**(a) Random-effects lognormal on TVDT.**
+For study $i$ with tumours $j = 1, \dots, n_i$,
+$\log T_{ij} \mid \mu_i \sim \mathrm{N}(\mu_i, \sigma^2)$ and
+$\mu_i \sim \mathrm{N}(M, \tau^2)$.
+`fit_tvdt()` maximises the marginal likelihood
+$$
+\ell(M, \tau, \sigma) = \sum_i \log \int
+L_i(\mu_i \mid \sigma)\ \mathrm{N}(\mu_i \mid M, \tau^2)\, d\mu_i ,
+$$
+where $L_i$ is multinomial in the band counts, times a normal term for the reported median,
+and the integral is done by adaptive Gauss-Hermite quadrature.
+This is parametric empirical Bayes: the hyperparameters $(M, \tau, \sigma)$ are estimated
+by type-II maximum likelihood and the study effects $\mu_i$ are integrated out
+(Carlin and Louis 2008, ch. 3; Efron and Morris 1975).
+Not carried forward: the sampling uncertainty of $(M, \tau, \sigma)$ and its correlation.
+The profile intervals are computed and reported, but the types use the point values.
+
+**(b) Length-bias exponent.**
+The observed TVDT density is taken to be proportional to the onset density times
+$T^{\kappa}$ (Zelen and Feinleib 1969).
+`growth_kappa_model()` finds the $\kappa$ at which the engine's detections reproduce the
+observed type shares, given the fitted $(M, \sigma)$ and the current natural-history
+parameters.
+The value is stored, because it depends on level 2, which depends on the types.
+Not carried forward: any uncertainty in $\kappa$, including the dependence on the
+surveillance assumptions (attendance, interval), and the circularity between $\kappa$ and
+the level-2 fit.
+
+**(c) Aetiology shift.**
+The target is cirrhosis after cure of hepatitis C.
+The location is multiplied by a ratio of two reported medians, non-viral over viral, in
+the small-tumour subgroup of one cohort (Rich 2020).
+Not carried forward: the sampling error of both medians (few tumours), the choice of
+subgroup, and whether cured hepatitis C behaves as non-viral disease.
+
+**(d) Three types.**
+The onset distribution is cut at 3 and 9 months into Fast, Int and Slow;
+$\pi_k$ and $\theta_k$ follow from the band masses and band means.
+The cut-offs and the number of types are fixed.
+Not carried forward: the uncertainty in $(M, \sigma, \kappa, \text{shift})$ is not
+reflected in $\pi_k$, $\theta_k$; the within-type spread of growth is ignored.
+
+**(e) Natural-history fit.**
+`nll_p2()` is the sum of four terms: the stage medians, the surveillance stage split of one
+cohort, the stage mix of the fitted groups, and a lognormal penalty on the mixture-mean
+stage-0 sojourn (centre `r P2_NATHANI_CENTRE` months, log-scale SD `r P2_NATHANI_SD`).
+Ten parameters are free; ultrasound sensitivity of stage B and later, and the mortality
+and work-up parameters, are fixed.
+Not carried forward: the types' uncertainty (the bootstrap resamples level 2 given the types),
+the fixed sensitivities, and the penalty's centre and SD, which are a judgement.
+The penalty is taken from a meta-analysis that also supplies level-1 data, so it is not
+independent of step (a).
+
+## Level 1: doubling times {#sec-level1}
+
+**Model.**
+Let $x_i$ be study-level covariates (hepatitis B share, tumour-size mix, modality) and
+$\beta$ their coefficients.
+$$
+\log T_{ij} \mid \mu_i, \sigma_i \sim \mathrm{N}(\mu_i, \sigma_i^2), \qquad
+\mu_i = M + x_i^\top \beta + u_i, \qquad u_i \sim \mathrm{N}(0, \tau^2),
+$$
+$$
+\log \sigma_i \sim \mathrm{N}(\log \sigma, \omega^2).
+$$
+The study-specific spread $\sigma_i$ allows for cohorts whose band counts the common
+$\sigma$ fits poorly.
+
+**Data models.**
+Only band counts and summary statistics are available, so the likelihood has three parts.
+For a study with cut-offs $c_1 < \dots < c_{B-1}$ and counts $n_{i1}, \dots, n_{iB}$,
+$$
+(n_{i1}, \dots, n_{iB}) \sim \mathrm{Multinomial}\big(n_i;\ p_{i1}, \dots, p_{iB}\big), \qquad
+p_{ib} = \Phi\!\Big(\tfrac{\log c_b - \mu_i}{\sigma_i}\Big)
+       - \Phi\!\Big(\tfrac{\log c_{b-1} - \mu_i}{\sigma_i}\Big).
+$$
+A reported median $\tilde t_i$ enters through its asymptotic normal distribution,
+$\log \tilde t_i \sim \mathrm{N}\big(\mu_i,\ \tfrac{\pi}{2}\,\sigma_i^2 / n_i\big)$,
+which is the term `tvdt_study_loglik()` uses.
+A reported mean $\bar t_i$ and SD $s_i$ would enter as summary-statistic likelihoods,
+using the lognormal moments $E\,T = e^{\mu_i + \sigma_i^2/2}$ and
+$\mathrm{Var}\,T = (e^{\sigma_i^2} - 1)e^{2\mu_i + \sigma_i^2}$ with a normal approximation
+for the sample moments.
+inferred: the sample mean and SD of a skewed variable are less well approximated by a
+normal law than the median is, so these terms would be given inflated variances or run as a
+sensitivity analysis.
+The data would be used once per row: a median and the bands from the same cohort are not
+independent, and a variance inflation would be needed if the joint treatment proves
+too confident.
+uncertain: how much information the median adds beyond the bands.
+
+**Priors.**
+Weakly informative: $M \sim \mathrm{N}(\log 6, 1.5^2)$ on the log-month scale,
+$\sigma \sim$ half-normal, $\tau \sim \mathrm{HN}(s_\tau)$ and $\omega \sim \mathrm{HN}(s_\omega)$,
+$\beta, \delta \sim \mathrm{N}(0, 1)$.
+The prior on $\tau$ matters: ten studies carry little information on a between-study SD, and a
+flat prior on $\tau^2$ or an inverse-gamma prior with small shape gives a posterior that
+depends on the prior's tail (Gelman et al. 2013, ch. 5).
+A half-normal with a scale of the order of the plausible between-cohort spread
+(a ratio of medians of 2 to 3, so $s_\tau \approx 0.5$ to $1$) is a stated choice, and the
+sensitivity to $s_\tau$ is reported (@sec-checks).
+inferred: the numbers in this paragraph are placeholders for the prior elicitation.
+
+**Empirical Bayes as the link.**
+The fitted $(M, \tau, \sigma)$ are type-II maximum likelihood estimates, that is, the
+posterior mode under flat priors on the hyperparameters after the $\mu_i$ are integrated
+out.
+In the normal-normal case, with a study estimate $y_i$ of $\mu_i$ whose sampling variance
+is $v_i = \sigma^2 / n_i$, the conditional posterior of $\mu_i$ is
+$$
+\mu_i \mid y_i, M, \tau \sim \mathrm{N}\big(\hat\mu_i, V_i\big), \qquad
+\hat\mu_i = B_i M + (1 - B_i)\, y_i, \quad
+B_i = \frac{v_i}{v_i + \tau^2}, \quad V_i = (1 - B_i)\, v_i .
+$$
+Small studies have $B_i$ near 1 and are pulled to $M$ (Efron and Morris 1975).
+The band-count likelihood is not normal, so `fit_tvdt()` computes the same posterior
+numerically on its quadrature nodes; @fig-shrinkage shows the result.
+
+Empirical Bayes plugs $(\hat M, \hat\tau, \hat\sigma)$ into these formulas as if they
+were known.
+With few studies the interval for $\mu_i$ and for $M$ is too narrow, since $\hat\tau$ is
+noisy and is often biased toward 0 (the likelihood in $\tau$ is flat near 0 and the
+estimate can sit on the boundary).
+A full Bayes analysis integrates over $(M, \tau, \sigma)$:
+$p(\mu_i \mid D) = \int p(\mu_i \mid D, M, \tau)\, p(M, \tau \mid D)\, dM\, d\tau$.
+Under a weak prior this widens the interval for $M$ and for $\mu_i$ in proportion to the
+posterior mass at larger $\tau$ (Higgins, Thompson and Spiegelhalter 2009).
+
+**Predictive distribution.**
+The type shares apply to a population not in the data, so the relevant quantity is the
+predictive law of a new study location:
+$$
+\mu_{\mathrm{new}} \mid D \sim \mathrm{N}(M, \tau^2) \ \text{integrated over } p(M, \tau \mid D), \qquad
+\log T \mid \mu_{\mathrm{new}} \sim \mathrm{N}(\mu_{\mathrm{new}}, \sigma^2).
+$$
+At the fitted values, the variance of $\log T$ in a new population is
+$\tau^2 + \sigma^2$ = `r num(tau^2 + sigma^2, 3)`, against $\sigma^2$ = `r num(sigma^2, 3)`
+within a study.
+The calibration uses the within-population law (variance $\sigma^2$) with $M$ as location.
+The Bayesian model would use the predictive law, whose heavier spread puts more mass in the
+Fast and Slow bands.
+uncertain: whether the target population is better described as a new population (with
+$\tau$) or as a specific one (without); the choice moves the type shares.
+
+```{r}
+#| label: shrink-calc
+# Per-study posterior of mu_i at the fitted (M, tau, sigma), on the adaptive
+# quadrature nodes of tvdt_study_rule(); raw estimate is the study's own
+# maximum-likelihood location at the same sigma.
+gh <- tvdt_gh_nodes(fit$n_nodes)
+sts <- tvdt_prepare(fit$data)
+raw <- vapply(sts, function(st) {
+  stats::optimize(
+    function(m) -tvdt_study_loglik(st, m, sigma, "lognormal", TRUE),
+    c(log(0.3), log(60))
+  )$minimum
+}, numeric(1))
+eb <- t(vapply(sts, function(st) {
+  r <- tvdt_study_rule(st, fit$par, "lognormal", TRUE, gh)
+  v <- r$logw + r$ll
+  w <- exp(v - max(v))
+  w <- w / sum(w)
+  mu <- M + tau * r$z
+  m1 <- sum(w * mu)
+  c(mean = m1, sd = sqrt(sum(w * (mu - m1)^2)))
+}, numeric(2)))
+sh <- data.frame(
+  id = vapply(sts, function(s) s$id, ""),
+  n = vapply(sts, function(s) s$N, numeric(1)),
+  raw = raw, eb = eb[, "mean"], eb_sd = eb[, "sd"]
+)
+sh <- sh[order(sh$n), ]
+sh$id <- factor(sh$id, levels = sh$id)
+```
+
+```{r}
+#| label: fig-shrinkage
+#| fig-width: 7
+#| fig-height: 4.5
+#| fig-cap: "Shrinkage of study locations. Open points: each study's own maximum-likelihood median TVDT (months) at the fitted sigma. Filled points: empirical-Bayes posterior median at the fitted (M, tau, sigma), with the posterior 95% interval from those fixed hyperparameters. Studies are ordered by tumour count, smallest at the bottom. The dashed line is the pooled median. The intervals omit the uncertainty in (M, tau, sigma) that a full Bayes analysis would add."
+ggplot(sh, aes(y = id)) +
+  geom_vline(xintercept = exp(M), linetype = 2, colour = "grey40") +
+  geom_segment(aes(x = exp(raw), xend = exp(eb), yend = id), colour = "grey70") +
+  geom_errorbar(aes(xmin = exp(eb - 1.96 * eb_sd), xmax = exp(eb + 1.96 * eb_sd)),
+                orientation = "y", width = 0.25, colour = "#2166AC") +
+  geom_point(aes(x = exp(raw)), shape = 1, size = 2) +
+  geom_point(aes(x = exp(eb)), colour = "#2166AC", size = 2) +
+  scale_x_log10() +
+  labs(x = "Median TVDT (months, log scale)", y = NULL) +
+  theme_hcc(base_size = 9)
+```
+
+```{r}
+#| label: shrink-text
+ratio <- sd(sh$eb) / sd(sh$raw)
+```
+
+Across the `r nrow(sh)` studies the spread of the empirical-Bayes locations is
+`r num(ratio, 2)` times the spread of the raw locations on the log scale.
+
+## Aetiology and the target population {#sec-aetiology}
+
+Rich's primary cohort reports medians separately for viral and non-viral disease.
+These rows support a within-study contrast.
+Let $v_i \in [0, 1]$ be the viral share of study $i$ and $z_i$ the tumour-size term
+(share in the smallest size category, T1).
+The meta-regression would be
+$$
+\mu_i = M + \delta\, (1 - v_i) + \gamma\, z_i + u_i ,
+$$
+so that $\delta$ is the log ratio of non-viral to viral location.
+The two subgroup rows of the primary cohort inform $\delta$ directly, without the
+between-study variance; the other rows inform it only through their viral shares, which are
+weak and confounded with country and modality.
+inferred: $\delta$ is common across studies.
+The subgroup rows would enter as a likelihood on the same $\mu$ with the shared $u_i$, not
+as extra studies, to avoid counting the cohort twice.
+
+**Transfer to cured hepatitis C.**
+The target location is
+$$
+\mu_{\mathrm{target}} = M + w\,\delta + u_{\mathrm{new}}, \qquad
+u_{\mathrm{new}} \sim \mathrm{N}(0, \tau^2), \qquad w \in [0, 1],
+$$
+where $w$ is the degree to which cured hepatitis C behaves as non-viral disease.
+No data in the repo identify $w$, so its posterior equals its prior.
+Options: $w \sim \mathrm{Beta}(a, b)$ with $a, b$ chosen to express the range of
+opinion; or a power-prior reading with the non-viral rows as historical data discounted by
+$w$ (Ibrahim and Chen 2000); or a commensurate prior that centres $\mu_{\mathrm{target}}$ on
+$M + \delta$ with a precision that is itself estimated.
+inferred: a uniform prior on $w$ is a defensible default and shows the full cost of the
+question.
+The base shift of the calibration is the point case $w = 1$ with
+$\delta = \log(15.4/5.3)$ from the T1 subgroup, which is $w = 1$ with no uncertainty in
+$\delta$, and sets the conditional location of the target without the $u_{\mathrm{new}}$
+term.
+uncertain: the T1 subgroup medians rest on few tumours, so the posterior of $\delta$ would
+be wide, and the base shift sits at a prior-sensitive point.
+
+## Length bias as a selection model {#sec-lengthbias}
+
+Tumours enter the TVDT data only if they are found and imaged at least twice.
+Let $f_{\mathrm{on}}(t)$ be the TVDT density among tumours at onset and $q(t)$ the
+probability that a tumour with doubling time $t$ is observed twice.
+$$
+f_{\mathrm{obs}}(t) = \frac{q(t)\, f_{\mathrm{on}}(t)}{\int q(s)\, f_{\mathrm{on}}(s)\, ds}.
+$$
+The calibration uses $q(t) \propto t^{\kappa}$ with a single $\kappa$.
+For the lognormal, $f_{\mathrm{on}}$ then has location
+$\mu_{\mathrm{obs}} - \kappa\sigma^2$.
+$\kappa$ is not identified by the TVDT data.
+
+In the natural-history model $q$ is defined: it is the probability that a tumour of type
+$k$ is detected during the early stages under the surveillance regime, and it is a function
+of the progression and detection parameters $\psi$ and of $\theta_k$.
+In the joint model the selection weight would be computed from the same parameters,
+$q = q(t; \psi)$, so that $f_{\mathrm{obs}}$ is the likelihood of the level-1 data and $\psi$
+enters level 1.
+The circularity of the calibration (types need $\kappa$, $\kappa$ needs $\psi$, $\psi$ needs
+the types) becomes a single joint posterior.
+The cost is that level 1 would depend on the natural-history engine, and the normalising
+integral $\int q f_{\mathrm{on}}$ must be evaluated at each draw.
+uncertain: $T^{\kappa}$ may be a poor approximation to $q$; a sojourn that is the sum of
+stage times is not proportional to the doubling time once tumour growth slows with size,
+which the one-$\theta$-per-type engine ignores.
+
+The cheaper alternative keeps $T^\kappa$ and places a prior on $\kappa$ that covers the
+range implied by the surveillance assumptions (attendance, interval), for example
+$\kappa \sim \mathrm{Beta}$ scaled to $[0, 1.5]$ with its mass over the values
+`growth_kappa_model()` returns under those assumptions.
+This removes the circularity at the price of a prior that is not informed by the fit.
+
+## Types {#sec-types}
+
+For a draw of $(M, \tau, \sigma, \delta, w, \kappa)$ the onset distribution of the target
+population is lognormal with location
+$\mu_{\mathrm{on}} = M + w\delta - \kappa\sigma^2$ (predictive: plus $u_{\mathrm{new}}$) and
+scale $\sigma$.
+$\pi_k$ and $\theta_k$ are then deterministic functions of the draw, by the formulas of the
+growth-type report.
+Each posterior draw gives a set $(\pi, \theta)$, and the joint posterior of $(\pi, \theta)$ is
+the push-forward of the posterior of the hyperparameters.
+The band cut-offs stay fixed.
+
+The alternative is a continuous frailty: each person has a doubling time $T$ drawn from the
+onset distribution, and the progression probabilities are $p_X^{(T)} = 1 - (1 - p_X)^{\theta(T)}$
+with $\theta(T) = \bar T_{\mathrm{ref}} / T$ or a similar map.
+This removes the cut-offs and the within-type spread problem.
+The cost is in the engines: both assume three types, with a per-type cohort in the
+deterministic engine, so a continuum needs a quadrature over $T$ (many cohorts) or
+per-person draws in the stochastic engine.
+inferred: five to eight quadrature types would approximate the continuum for the stage
+medians, and this would be tested against the three-type result before adoption.
+
+## Level 2: natural history {#sec-level2}
+
+The same likelihood terms apply: stage medians, the surveillance stage split, the stage mix
+of the fitted groups, and the sojourn term.
+Changes would be as follows.
+
+**Sojourn term.**
+The lognormal penalty on the mixture-mean stage-0 sojourn becomes either a likelihood
+term built from the meta-analysis of stage-0 sojourn with its between-study heterogeneity,
+or a prior on that functional of $\psi$ whose spread is estimated rather than set.
+The same meta-analysis supplies TVDT rows to level 1, so the data would inform both levels:
+a double use.
+To avoid it, the shared rows would enter only one level (the sojourn data at level 2 and the
+TVDT bands at level 1 are different measurements in the source, and the model would use
+each once), or the two would be linked in one hierarchical model with a shared latent
+growth rate, so that the information is counted once.
+uncertain: the sojourn and the TVDT in the source are partly derived from the same
+cohorts, and a clean split may not be possible from the published tables.
+
+**Sensitivity.**
+Ultrasound sensitivity by stage would have a random-effects prior on the logit scale,
+$\mathrm{logit}\,\mathrm{Sens}_X \sim \mathrm{N}(\nu_X, \varsigma^2)$, with $\nu_X$ and
+$\varsigma$ estimated from the published pooled estimates.
+This would take the place of the fixed values, and for stage B, whose sensitivity the data do not identify
+(the profile is flat), the prior is the whole information and says so.
+
+**Ordering.**
+$\mathrm{Sens}_0 \le \mathrm{Sens}_A \le \dots$ and $\mathrm{Sym}_A \le \mathrm{Sym}_B \le
+\mathrm{Sym}_C \le 1$ would be imposed by an ordered parametrisation, for example
+$\mathrm{Sens}_A = \mathrm{Sens}_B\,\mathrm{logistic}(z)$, as the fit does, with a prior on
+the unconstrained coordinates.
+The Jacobian would be included in the prior density.
+
+**Mixed-regime share.**
+The share $s$ of programme behaviour among non-participants is fixed at a value whose
+plausible range is wide.
+It would have a prior, $s \sim \mathrm{Beta}$ with mass on 0.1 to 0.4, and be integrated
+over.
+
+**Overdispersion.**
+Two non-surveillance groups conflict: one cannot be fitted together with the other under one
+set of detection parameters.
+A Dirichlet-multinomial would take the place of the multinomial for the stage mix,
+$n \sim \mathrm{DirMult}(N, \alpha_0\, p(\psi))$ with precision $\alpha_0$,
+so that group-level heterogeneity (staging practice, referral) widens the posterior rather
+than biasing the parameters.
+uncertain: with four groups $\alpha_0$ is weakly identified and would need an informative
+prior.
+
+**Joint posterior.**
+With $\phi = (M, \tau, \sigma, \omega, \beta, \delta, w, \kappa)$ the level-1 parameters,
+$\psi$ the natural-history parameters, $D_1$ the TVDT data and $D_2$ the calibration
+targets,
+$$
+p(\phi, \psi \mid D_1, D_2) \ \propto\ p(D_1 \mid \phi, \psi)\; p(D_2 \mid \psi, \pi(\phi), \theta(\phi))\;
+p(\phi)\, p(\psi),
+$$
+where $\psi$ enters $p(D_1 \mid \cdot)$ only through the selection weight $q$ and is absent
+from it under the $T^\kappa$ alternative.
+@fig-dag shows the dependencies.
+
+```{r}
+#| label: fig-dag
+#| fig-width: 8
+#| fig-height: 4.6
+#| fig-cap: "Dependency graph. Grey nodes are data, blue nodes are unknowns and the orange node is a deterministic function of its parents. Solid arrows are dependencies. Dashed arrows are dependencies through which no information would flow back (cut): the stage-mix data are conditioned on the types and on the adherence classes but do not change them."
+nodes <- data.frame(
+  id = c("hyp", "dc", "kap", "sens", "adh", "mu", "typ", "psi", "D1", "D2", "D0"),
+  lab = c("M, tau, sigma,\nomega, beta", "delta, w", "kappa or\nselection q",
+          "sensitivity\npriors, s", "adherence\nclasses alpha", "mu_i, sigma_i",
+          "types\npi, theta", "natural history\npsi (p, Sym, Sens)",
+          "TVDT bands,\nmedians (D1)", "stage medians,\nstage mix (D2)",
+          "attendance\ntable (D0)"),
+  x = c(1, 2, 3, 4, 5, 1, 2.5, 4, 1, 4, 5),
+  y = c(3, 3, 3, 3, 3, 2, 2, 2, 1, 1, 1),
+  kind = c(rep("unknown", 5), "unknown", "function", "unknown", rep("data", 3))
+)
+edges <- data.frame(
+  from = c("hyp", "dc", "mu", "kap", "hyp", "dc", "kap", "sens", "psi", "adh", "psi",
+           "typ", "adh"),
+  to = c("mu", "mu", "D1", "D1", "typ", "typ", "typ", "psi", "D2", "D0", "kap",
+         "D2", "D2"),
+  dashed = c(rep(FALSE, 11), TRUE, TRUE)
+)
+# The attendance table is data of the adherence classes, so that arrow runs from
+# the classes (parent) to the table (child), as the others do.
+i0 <- match(edges$from, nodes$id)
+i1 <- match(edges$to, nodes$id)
+e <- edges
+dx <- nodes$x[i1] - nodes$x[i0]
+dy <- nodes$y[i1] - nodes$y[i0]
+len <- sqrt(dx^2 + dy^2)
+tt <- pmin(0.40 / pmax(abs(dx), 1e-9), 0.17 / pmax(abs(dy), 1e-9)) + 0.06 / len
+e$xs <- nodes$x[i0] + dx * tt
+e$ys <- nodes$y[i0] + dy * tt
+e$xe <- nodes$x[i1] - dx * tt
+e$ye <- nodes$y[i1] - dy * tt
+ggplot() +
+  geom_segment(data = e, aes(x = xs, y = ys, xend = xe, yend = ye, linetype = dashed),
+               arrow = arrow(length = unit(0.12, "inches")), colour = "grey30") +
+  geom_label(data = nodes, aes(x, y, label = lab, fill = kind), size = 2.8,
+             linewidth = 0.3) +
+  scale_fill_manual(values = c(unknown = "#DEEBF7", data = "#D9D9D9", `function` = "#FDE0C5"),
+                    guide = "none") +
+  scale_linetype_manual(values = c(`FALSE` = 1, `TRUE` = 2), guide = "none") +
+  coord_cartesian(xlim = c(0.4, 5.6), ylim = c(0.6, 3.4)) +
+  theme_void()
+```
+
+## Inference {#sec-inference}
+
+```{r}
+#| label: time-nll
+# One likelihood evaluation of the natural-history fit at the base parameters.
+# The call includes any first-use loading of the calibration data.
+par0 <- unlist(p2_base_params()[P2_PAR_NAMES])
+t_nll <- unname(system.time(nll0 <- nll_p2(par0))[["elapsed"]])
+```
+
+The cost of every route is set by the natural-history likelihood.
+One call of `nll_p2()` at the base parameters took `r num(t_nll, 2)` s on the machine that
+rendered this document (a single call, so it includes first-use loading).
+At that cost $10^5$ evaluations take `r num(1e5 * t_nll / 3600, 1)` hours of one core.
+The level-1 likelihood is much cheaper, and is not the limit.
+
+**(i) Full joint posterior.**
+MCMC (Hamiltonian Monte Carlo in Stan, Carpenter et al. 2017, or a random-walk Metropolis
+sampler on the transformed parameters) on $p(\phi, \psi \mid D_1, D_2)$.
+Needs: the level-1 likelihood and the engine likelihood in one program; gradients for HMC
+(the engine likelihood is an order-statistic likelihood for the stage medians and a cohort
+simulation for the stage mix, and automatic differentiation through it is not available, so a gradient-free sampler or
+finite differences would be needed); some thousands to tens of thousands of evaluations
+per chain, each at the cost above.
+This is the most principled route and the most expensive.
+
+**(ii) Modular (cut) inference.**
+Sample $p(\phi \mid D_1)$ from level 1 alone, then for each draw sample
+$p(\psi \mid D_2, \pi(\phi), \theta(\phi))$, with no feedback from level 2 to level 1.
+This is a cut (Plummer 2015) and is one case of the modular approach (Jacob, Murray, Holmes
+and Robert 2017).
+It is preferable when level 2 is misspecified in a way that would distort level 1: the
+stage-mix data do not fit under any $\psi$ for some groups, and a joint posterior would move
+the growth types to absorb the misfit.
+A cut keeps the types determined by the growth data.
+It does not give a proper joint posterior, so its intervals do not have full Bayesian
+coverage, and sampling level 2 once per level-1 draw multiplies the cost.
+The cut would also drop the selection weight $q(t; \psi)$ from level 1, so it fits the
+$T^\kappa$ form with a prior on $\kappa$.
+
+**(iii) Importance sampling.**
+Sampling-importance-resampling or incremental mixture importance sampling draw from a
+proposal near the posterior and weight by the ratio of posterior to proposal.
+These methods have been applied to the calibration of health policy models
+(Menzies et al. 2017; Raftery and Bao 2010 for the incremental mixture method).
+Draws are independent and evaluations parallelise over cores, which suits an engine that
+takes `r num(t_nll, 2)` s per call.
+Needs a proposal covering the posterior, which is hard with ten correlated natural-history
+parameters and a flat Sens$_B$ profile (non-identifiability is a recurring difficulty in
+calibration; Alarid-Escudero et al. 2018); the effective sample size is monitored.
+
+**Empirical-Bayes middle route.**
+The cheapest route that carries level-1 uncertainty forward needs no new sampler:
+
+1. draw $(M, \tau, \sigma, \delta)$ from the sampling distribution of the level-1 fit
+   (normal approximation to the likelihood on the transformed scale, or a parametric
+   bootstrap of the level-1 data);
+2. compute $\pi(\phi^{(b)})$, $\theta(\phi^{(b)})$ for each draw $b$;
+3. refit level 2 at each draw;
+4. report the model outputs over the $B$ refits.
+
+This is a nested bootstrap.
+It costs $B$ times one level-2 fit, which is the cost of the current bootstrap, and it
+propagates level-1 uncertainty to the outputs.
+It does not give priors for the other quantities and it does not cure the plug-in nature
+of the fit.
+
+## Extension to the whole model {#sec-whole}
+
+```{r}
+#| label: whole-counts
+pp <- utils::read.csv(here::here("papers", "stochastic", "data", "Parameters.csv"))
+pn <- pp$PARAMETER
+adh_names <- pn[grepl("^(Pi_(Low|Med|High)|Att_)", pn)]
+type_names <- pn[grepl("^(Pi_(Fast|Int|Slow)|Theta_)", pn)]
+nh_names <- intersect(P2_PAR_NAMES, pn)
+fixed_nh <- setdiff(pn[grepl("^(p_[0A-D]|Sens_[0A-D]$|Sym_)", pn)], nh_names)
+test_names <- pn[grepl("^(Spec_|Sens_Conf_)", pn)]
+other_names <- setdiff(pn, c(adh_names, type_names, nh_names, fixed_nh, test_names))
+# Parameters whose interval is a range with a published source or a derived
+# interval versus fixed values (lower = upper = point).
+fixed_pt <- pp$PARAMETER[pp$LOWER == pp$UPPER]
+n_ranges <- sum(pp$LOWER != pp$UPPER)
+free_l1 <- 3 # M, tau, sigma of the base level-1 fit
+free_nh <- length(P2_PAR_NAMES) - 1 # Sens_B is fixed in the fit
+```
+
+The calibration covers part of the parameter file.
+The file has `r length(pn)` rows; `r n_ranges` have a lower and upper value that differ.
+A Bayesian treatment of the whole model would put every row in one of three classes:
+a row with its own data likelihood, a row informed by a published estimate with an interval,
+or a row fixed by assumption.
+
+**Parameter blocks and their data.**
+
+: Parameter blocks. {#tbl-blocks}
+
+| Block | Rows | Informing data | Class |
+|:--------------------|:-----------------------------------|:-------------------------------------|:-------------------|
+| Adherence classes | `r paste(adh_names, collapse = ", ")` | Aggregate attendance table, latent-class likelihood | Own likelihood |
+| Growth types | `r paste(type_names, collapse = ", ")` | Doubling-time studies (level 1) | Own likelihood, through $\phi$ |
+| Natural history and detection | `r paste(nh_names, collapse = ", ")` | Stage medians, stage-at-diagnosis studies, sojourn | Own likelihood |
+| Natural history, not fitted | `r paste(fixed_nh, collapse = ", ")` | Published sensitivities for later stages; boundary values by construction | Published interval, or fixed |
+| Test accuracy | `r paste(test_names, collapse = ", ")` | Published meta-analyses of specificity; confirmatory sensitivity is a scenario value | Published interval, or fixed by assumption |
+| Mortality, work-up, incidence, other | `r paste(other_names, collapse = ", ")` | Published rates and intervals (cirrhosis death, HCC incidence, stage durations); work-up time and stage-specific HCC death are assumptions | Published interval, or fixed by assumption |
+
+The classes follow the source column of the parameter file.
+The rows with a published source and the stage durations carry intervals marked as
+unconfirmed in that file; the Bayesian model would take them as stated and flag them.
+
+**Factorisation.**
+Let $\alpha$ be the adherence parameters, $\phi$ and $\psi$ as in @sec-level2, $\xi$
+the test-accuracy parameters, $\eta$ the remaining inputs, and $D_0$ the attendance table.
+$$
+p(\alpha, \phi, \psi, \xi, \eta \mid D) \ \propto\
+\underbrace{p(D_0 \mid \alpha)\, p(\alpha)}_{\text{adherence}}\
+\underbrace{p(D_1 \mid \phi, \psi)\, p(\phi)}_{\text{growth types}}\
+\underbrace{p(D_2 \mid \psi, \alpha, \pi(\phi), \theta(\phi), \xi, \eta)\, p(\psi)}_{\text{natural history}}\
+p(\xi)\, p(\eta).
+$$
+The posterior factorises into modules joined at a few interfaces.
+The attendance table informs only $\alpha$, and the test-accuracy and other-input priors have
+no data in the model, so these three blocks feed forward and receive nothing back unless
+a data set is added to them.
+Feedback exists at two interfaces:
+
+- **Growth types and natural history.**
+  Through $\kappa$ and the sojourn term (@sec-lengthbias, @sec-level2), level 2 would inform
+  $\phi$.
+  The interface would be cut.
+  The stage-mix groups conflict, so a joint posterior would move the types to absorb the
+  misfit, and the types are meant to be determined by the growth data.
+  If a selection model were adopted, the cut would exclude $q(t; \psi)$ from level 1.
+- **Adherence and the stage-mix likelihood.**
+  The programme regime in the stage-mix prediction is built from $\alpha$, so $D_2$ is a
+  function of $\alpha$.
+  This interface would also be cut: the attendance table is the only data on attendance, and
+  the conflicting stage-mix groups should not distort the attendance classes.
+  Level 2 would be conditioned on draws of $\alpha$.
+
+In @fig-dag the dashed arrows are these two cuts: the types and the adherence classes are parents of the stage-mix data, and no information would flow from those data back to them.
+The solid arrow from $\psi$ to the selection weight is the feedback that the cut of the first interface removes.
+
+A joint posterior over all blocks would therefore be a chain: sample the adherence and level-1
+posteriors independently, then sample $(\psi, \xi, \eta)$ conditional on each pair of
+draws.
+inferred: test-accuracy and other inputs would be left uncut, since no data set in the
+model constrains both these inputs and a stage-mix group differently from level 2 itself.
+
+**Priors from published estimates.**
+A row with a point $m$ and a 95% interval $(l, u)$ would give a prior by moment
+matching on the scale that suits the quantity: logit for probabilities,
+$$
+\mathrm{logit}\,\theta \sim \mathrm{N}\big(\mathrm{logit}\,m,\ s^2\big), \qquad
+s = \frac{\mathrm{logit}\,u - \mathrm{logit}\,l}{2 \times 1.96},
+$$
+and log for positive quantities (durations, rates, ratios) in the same way.
+The centre would be the logit of the point or the midpoint of the interval's logit, whichever
+the source states.
+A row at a boundary ($u = 1$ or $l = 0$) has no finite logit, and would be given a Beta prior
+matched to the point and an effective sample size, or a truncated normal.
+A reported interval is a confidence interval, not a posterior one, and the match treats it as
+if it were; where the source is a meta-analysis, a random-effects model on the logit scale
+(@sec-level2) is better than matching its summary.
+uncertain: some intervals in the file are marked as to be confirmed with the source's author,
+and others are the parameter's point value $\pm 25\%$ (the stage durations), which is a
+placeholder, not an estimate.
+
+**Rows fixed by assumption.**
+A row would be given a prior only where a defensible range exists, such as a mortality
+range supported by two sources.
+Otherwise it stays fixed and is varied in scenario analysis.
+A prior with no support would hide an assumption inside the posterior; a scenario keeps it
+visible.
+The rows of this kind in the repo are the work-up delay, the stage-specific HCC death in
+undiagnosed stages, the boundary values of the symptom and sensitivity chains, and the
+confirmatory-test sensitivity at later stages.
+
+**Computation.**
+The number of free parameters is the sum over blocks.
+
+```{r}
+#| label: whole-budget
+n_adh <- length(adh_names) - 1 # Att_Low fixed at 0; shares sum to one
+n_adh <- n_adh - 1 # shares sum to one
+n_prior <- sum(pp$LOWER != pp$UPPER) - length(nh_names) - n_adh - length(type_names) -
+  sum(pp$PARAMETER %in% c("Sens_B", "Sens_C", "Sens_D"))
+free_tab <- data.frame(
+  Block = c("Adherence classes", "Level 1 (M, tau, sigma)", "Natural history",
+            "Other rows with a range"),
+  Free = c(n_adh, free_l1, free_nh, max(n_prior, 0))
+)
+n_total <- sum(free_tab$Free)
+eval_budget <- 1e5
+```
+
+```{r}
+#| label: tbl-free
+#| tbl-cap: "Free parameters by block, counted from the parameter file and the calibration constants. The last row counts rows with a range that are not in another block; they would receive priors from published intervals, and a subset would be sampled."
+knitr::kable(free_tab, row.names = FALSE, align = "lr")
+```
+
+The sum is `r n_total` parameters before any added hyperparameters
+(the $\sigma_i$ spread, $\delta$, $w$, $\kappa$, the overdispersion precision, the
+mixed-regime share).
+One level-2 likelihood evaluation costs `r num(t_nll, 2)` s (@sec-inference).
+Only level 2 is expensive.
+The R engine has no gradients, so the options are:
+
+- gradient-free samplers: adaptive Metropolis, differential-evolution MCMC, sequential Monte
+  Carlo, incremental mixture importance sampling (Raftery and Bao 2010);
+- a rewrite of the likelihood in a language with automatic differentiation, which would
+  allow Hamiltonian Monte Carlo (Carpenter et al. 2017) at the cost of a second
+  implementation that must be checked against the first;
+- an emulator of the level-2 likelihood (a Gaussian process or a neural network fitted to
+  evaluations at design points), sampled instead of the engine.
+  uncertain: the likelihood is smooth in $\psi$ except near the ordering boundaries, so an
+  emulator would be accurate in the bulk and poor in the tails, which are what intervals
+  need.
+
+Rough budgets, all uncertain: a gradient-free sampler on $d$ parameters would need on the
+order of $10^3 d$ to $10^4 d$ evaluations per chain for adaptation and sampling.
+For the level-2 block, $d =$ `r free_nh`, so `r format(1e3 * free_nh, big.mark = ",", scientific = FALSE)` to
+`r format(1e4 * free_nh, big.mark = ",", scientific = FALSE)` evaluations per chain,
+which is `r num(1e3 * free_nh * t_nll / 3600, 1)` to `r num(1e4 * free_nh * t_nll / 3600, 1)` hours
+of one core per chain.
+Four chains on four cores take the same elapsed time.
+An importance-sampling run of `r format(eval_budget, big.mark = ",", scientific = FALSE)` evaluations takes
+`r num(eval_budget * t_nll / 3600, 1)` core-hours, divided by the number of cores.
+These figures are for one level-2 fit given fixed upstream draws.
+The cut design samples the adherence and level-1 posteriors cheaply, then runs level 2 per
+upstream draw, so with $R$ upstream draws the cost is $R$ times the single-fit cost unless
+a shared proposal is reused across draws.
+uncertain: the evaluation count rests on a rule of thumb and on the posterior being unimodal.
+
+**What the posterior gives downstream.**
+The whole-model posterior gives joint draws of every uncertain parameter.
+The probabilistic sensitivity analysis would sample these draws instead of independent
+ranges, so correlated parameters (progression and sensitivity, the sojourn and the types)
+keep their correlation in the outputs.
+Independent sampling of ranges widens some output intervals and narrows others, depending on
+the sign of the correlation.
+The fixed-by-assumption rows would stay as scenarios, run over the joint draws.
+
+**What it does not fix.**
+
+- Conflicts between data sets.
+  Two non-surveillance stage-mix groups cannot both be fitted with one detection set, and
+  one held-out group is badly missed.
+  A posterior reports the conflict as wide intervals or as overdispersion; it does not say
+  which data set is wrong.
+- Structural assumptions: three growth types, the type fixed at onset, one $\theta$ per type
+  while growth slows with size, the regimes that define the programme and non-participant
+  behaviour, and the stage structure itself.
+  These are not parameters, and a posterior conditional on them understates the uncertainty
+  in the outputs.
+- Parameters whose posterior would equal the prior or nearly so:
+  the stage-B ultrasound sensitivity (flat profile), the share $s$ of programme behaviour
+  among non-participants (the data constrain it only through a conflict), the transfer
+  weight $w$ (no data), and $\kappa$ under the $T^\kappa$ form (not identified by
+  the doubling-time data).
+  The report of the posterior would show these as prior-dominated.
+
+## Checking {#sec-checks}
+
+- **Posterior predictive checks per study.**
+  Simulate replicate band counts and medians for each study from the posterior and compare
+  with the data (Gelman et al. 2013, ch. 6). The common $\sigma$ misfit of some cohorts
+  would show here and be absorbed by $\sigma_i$.
+- **Posterior predictive checks per calibration target.**
+  Replicate the stage medians, the surveillance stage split and the stage mix of each group.
+  The conflicting non-surveillance groups would show as misfit under the multinomial and
+  as accommodated under the Dirichlet-multinomial.
+- **Leave-one-study-out.**
+  Refit with each level-1 study removed and compare the shifted types; Pareto-smoothed
+  importance sampling approximates this without refitting (Vehtari, Gelman and Gabry 2017).
+  With few studies, influence of single cohorts is the main risk.
+- **Prior sensitivity.**
+  Vary the scale of the prior on $\tau$ and $\omega$, the prior on $w$ and the prior on
+  $\kappa$, and report the types and the outputs.
+- **Held-out stage-mix groups.**
+  The groups held out of the fit for validation would stay held out, and the predicted
+  stage mix is compared with the observed one with the full predictive band (parameter plus
+  group-level overdispersion).
+- **Computation.**
+  Convergence diagnostics, effective sample size and, for importance sampling, the
+  weight distribution.
+  The Bayesian meta-analysis of level 1 could be checked against the published
+  `bayesmeta` implementation for the normal-normal case (Roever 2020).
+
+## What would be expected to change, and a staged order of work {#sec-expect}
+
+Expectations, all uncertain:
+
+- uncertain: the interval on the type shares would widen, mainly through $\tau$ and $w$.
+  The point shares would move little if the priors are weak and $\hat\tau$ is not near
+  the boundary.
+- uncertain: with $\tau$ in the predictive law, the Fast and Slow shares would rise and
+  the Int share fall.
+- uncertain: output intervals from the nested bootstrap would exceed the current ones,
+  because the current ones hold the types fixed.
+- uncertain: the selection model would change the stage-0 sojourn and the type shares by an
+  amount comparable to the $\kappa$ range in the growth-type report.
+- uncertain: overdispersion would widen the intervals on $\mathrm{Sym}_X$ and make the
+  conflict between non-surveillance groups a feature of the posterior.
+
+Order of work, by cost against what is learned:
+
+1. Level 1 alone, full Bayes (hierarchical model of @sec-level1 with $\sigma_i$ and the
+   aetiology contrast), with prior-sensitivity runs. Cheap; shows how much the
+   empirical-Bayes fit understates.
+2. The nested-bootstrap route, which propagates level-1 uncertainty to the outputs without
+   new sampling machinery.
+3. Prior on $\kappa$ and on $w$; the types as functions of the posterior.
+4. Level 2 with the new terms (sensitivity priors, ordering, $s$, overdispersion), fitted by
+   importance sampling or a gradient-free sampler, with types from the level-1 posterior by
+   cut.
+5. The joint model with the selection weight $q(t; \psi)$, if the cut and the joint results
+   differ enough to justify the cost.
+6. The continuous frailty, if the three-type approximation is shown to matter.
+7. The whole model (@sec-whole): priors for the remaining parameter blocks, the
+   adherence module as a cut, and joint draws for the probabilistic sensitivity analysis.
+   The blocks other than level 2 are cheap, so this step adds little to the cost of step 4.
+
+## References {.unnumbered}
+
+Works cited in the calibration and its reports:
+
+- Mehrara et al. Cancer Res 2007;67:3970-3975.
+- Nathani et al. 2021 (meta-analysis of tumour volume doubling time).
+- Rich et al. 2020 (primary cohort and verification cohorts).
+- Villa et al. Gut 2016;65:861-869.
+- Weedon-Fekjaer et al. Breast Cancer Res 2008;10:R41.
+
+Methods:
+
+- Alarid-Escudero et al. Med Decis Making 2018;38:810-821.
+- Carlin and Louis. Bayesian Methods for Data Analysis, 3rd ed. CRC; 2008.
+- Carpenter et al. J Stat Softw 2017;76(1).
+- Efron and Morris. J Am Stat Assoc 1975;70:311-319.
+- Gelman et al. Bayesian Data Analysis, 3rd ed. CRC; 2013.
+- Higgins, Thompson and Spiegelhalter. J R Stat Soc A 2009;172:137-159.
+- Ibrahim and Chen. Stat Sci 2000;15:46-60.
+- Jacob, Murray, Holmes and Robert. arXiv:1708.08719; 2017.
+- Menzies, Soeteman, Pandya and Kim. PharmacoEconomics 2017;35:613-624.
+- Plummer. Stat Comput 2015;25:37-43.
+- Raftery and Bao. Biometrics 2010;66:1162-1173.
+- Roever. J Stat Softw 2020;93(6).
+- Vehtari, Gelman and Gabry. Stat Comput 2017;27:1413-1432.
+- Zelen and Feinleib. Biometrika 1969;56:601-614.

@@ -1,0 +1,981 @@
+---
+title: "Quickstart: running the HCC surveillance model in R"
+date: today
+execute:
+  echo: true
+format:
+  html:
+    toc: true
+    number-sections: true
+    embed-resources: true
+  pdf:
+    toc: true
+    number-sections: true
+    classoption: landscape
+    fontsize: 9pt
+    geometry: margin=1.5cm
+---
+
+```{r}
+#| label: setup
+#| include: false
+# Run every chunk from the repository root, as an R session started there would.
+knitr::opts_knit$set(root.dir = here::here())
+options(width = 100)
+```
+
+This guide is for a modeller who has cloned the repository and wants to run the
+model, change its inputs and read its outputs.
+Every code chunk below runs when the guide is rendered, so each printed number
+is what the code returns for the parameter file in the repository.
+The code can be pasted into an R session started in the repository root.
+Time is in months, probabilities are per month unless a name says otherwise,
+and life-years are summed over the people in the cohort.
+
+## In one minute {#sec-overview}
+
+The model follows a cohort of people with cirrhosis, one month at a time.
+Each person is in one of seven states.
+
+```{r}
+#| label: tbl-states
+#| tbl-cap: "The seven model states and the parameter that moves a person out of each one."
+states <- data.frame(
+  State = c("Cirrhosis", "BCLC 0", "BCLC A", "BCLC B", "BCLC C", "BCLC D", "Mortality"),
+  Meaning = c(
+    "Cirrhosis, no HCC",
+    "Very early HCC, undiagnosed",
+    "Early HCC, undiagnosed",
+    "Intermediate HCC, undiagnosed",
+    "Advanced HCC, undiagnosed",
+    "Terminal HCC, undiagnosed",
+    "Death (absorbing)"
+  ),
+  `Moves to the next state with` = c(
+    "p_HCC (annual, converted to monthly)",
+    "p_0",
+    "p_A",
+    "p_B",
+    "p_C",
+    "p_D",
+    "none"
+  ),
+  check.names = FALSE
+)
+knitr::kable(states, align = "lll")
+```
+
+Three further processes act on the undiagnosed people each month.
+An undiagnosed person can present with symptoms (`Sym_*`).
+An attending person is scanned by ultrasound, which detects HCC in the current
+state with probability `Sens_*`.
+A person who is diagnosed leaves the undiagnosed states and gains `L_*`
+life-years, which depends on the stage at diagnosis.
+
+There are two engines that run this process.
+
+- The **deterministic engine** (`R/model_core.R`) moves expected numbers of
+  people. It returns the same answer every time.
+- The **stochastic engine** (`R/simulation.R`) moves individual people with
+  random draws. It returns a different answer for each seed, and its average
+  over many runs matches the deterministic engine.
+
+## Setup {#sec-setup}
+
+The project uses [rig](https://rig.r-lib.org) to install R and the locked
+packages.
+Run these commands once in a terminal, from the repository root.
+
+```{bash}
+#| label: shell-setup
+#| eval: false
+git lfs pull       # download the large derived data files
+rig proj sync      # install R and the locked packages into .rvenv/
+rig run            # start R in this folder with the project library
+```
+
+`rig run -e '<expression>'` evaluates one expression and
+`rig run <script.R>` runs a script.
+An R session started in the repository root, including one started from RStudio
+or Positron through `MODEL.Rproj`, also uses the project library.
+
+Each paper has its own folder under `papers/` with its parameter file.
+The model code in `R/` reads that folder through `paper_path()`.
+The option `hcc.paper` chooses the folder, and it must be set before
+`R/setup.R` is sourced.
+The default is the published 2024 model, `2024-cancers`.
+This guide uses the folder `stochastic`.
+
+```{r}
+#| label: source-files
+#| message: false
+options(hcc.paper = "stochastic")
+source("R/setup.R") # packages, constants, paper_path(), params_def
+source("R/model_core.R") # deterministic engine
+source("R/simulation.R") # stochastic engine
+source("R/scenarios.R") # scenario definitions of the published model
+source("R/growth_types.R") # growth_types()
+source("R/plot_theme.R") # theme_hcc()
+paper_path("data", "Parameters.csv")
+```
+
+A function that is not found means its file is not sourced, so source the file
+that defines it (the table in @sec-index lists the file of each function).
+Sourcing `R/setup.R` also sets the random seed.
+
+## Parameters {#sec-params}
+
+`R/setup.R` reads the paper's `data/Parameters.csv` into the named list
+`params_def` when it is sourced.
+`load_params()` does the same for any parameter file.
+
+```{r}
+#| label: params-def
+length(params_def)
+head(names(params_def), 12)
+params_def$p_HCC
+```
+
+`load_params(csv, column)` reads the `POINT` column by default.
+The columns `LOWER` and `UPPER` hold the ends of each parameter's range.
+
+```{r}
+#| label: load-params
+csv <- paper_path("data", "Parameters.csv")
+point <- load_params(csv)
+lower <- load_params(csv, column = "LOWER")
+upper <- load_params(csv, column = "UPPER")
+identical(point, params_def)
+c(lower = lower$Sens_A, point = point$Sens_A, upper = upper$Sens_A)
+```
+
+Names are built from a prefix and a stage suffix.
+The stage suffixes are `0`, `A`, `B`, `C` and `D`, and the constants
+`STAGE_P_NAMES`, `STAGE_SENS_NAMES`, `STAGE_SYM_NAMES` and `STAGE_L_NAMES` list
+the names of each family.
+
+```{r}
+#| label: stage-names
+STAGE_IDS
+STAGE_SENS_NAMES
+unlist(params_def[STAGE_SENS_NAMES])
+```
+
+The table below groups the parameters by name pattern.
+It is built from `params_def`, and the check at the end of the chunk stops the
+render if a parameter belongs to no group or to two groups.
+
+```{r}
+#| label: tbl-groups
+#| tbl-cap: "Parameter groups in the parameter file: group, meaning, unit and the names found."
+groups <- data.frame(
+  pattern = c(
+    "^p_HCC$",
+    "^p_[0ABCD]$",
+    "^Sens_[0ABCD]$",
+    "^Sym_[0ABCD]$",
+    "^L_[0ABCD]$",
+    "^Pi_(Low|Med|High)$",
+    "^Att_(Low|Med|High)$",
+    "^Pi_(Fast|Int|Slow)$",
+    "^Theta_",
+    "^Mu_",
+    "^Spec_US$",
+    "^Sens_Conf_",
+    "^Spec_Conf$",
+    "^Conf_delay$",
+    "^Conf_p$"
+  ),
+  Group = c(
+    "p_HCC",
+    "p_0 .. p_D",
+    "Sens_0 .. Sens_D",
+    "Sym_0 .. Sym_D",
+    "L_0 .. L_D",
+    "Pi_Low, Pi_Med, Pi_High",
+    "Att_Low, Att_Med, Att_High",
+    "Pi_Fast, Pi_Int, Pi_Slow",
+    "Theta_Fast, Theta_Slow",
+    "Mu_bg, Mu_0 .. Mu_C",
+    "Spec_US",
+    "Sens_Conf_0 .. Sens_Conf_D",
+    "Spec_Conf",
+    "Conf_delay",
+    "Conf_p"
+  ),
+  Meaning = c(
+    "Develop HCC from cirrhosis",
+    "Progress to the next BCLC stage (p_D: stage D to death)",
+    "Ultrasound detects HCC that is in the stage",
+    "Present with symptoms while in the stage",
+    "Life-years gained by diagnosis in the stage",
+    "Shares of the three adherence classes (sum 1)",
+    "Attend a scan while due, by adherence class",
+    "Shares of the three tumour growth types at onset (sum 1)",
+    "Multiplier of the progression rates for the Fast and Slow types",
+    "Death of undiagnosed people: non-HCC (bg) and HCC by stage",
+    "A person without HCC has a negative ultrasound",
+    "Confirmatory test detects HCC in the stage",
+    "A person without HCC is cleared by the confirmatory test",
+    "Months from a positive ultrasound to the confirmatory test (0 or 1)",
+    "Confirmatory test happens in a month, when Conf_delay is 1"
+  ),
+  Unit = c(
+    "per year",
+    "per month",
+    "per attended scan",
+    "per month",
+    "life-years per person",
+    "proportion",
+    "per month while due",
+    "proportion",
+    "ratio to the Int rate",
+    "per month",
+    "per attended scan",
+    "per test",
+    "per test",
+    "months",
+    "per month"
+  )
+)
+nms <- names(params_def)
+hits <- lapply(groups$pattern, function(p) nms[grepl(p, nms)])
+stopifnot(identical(sort(unlist(hits)), sort(nms)))
+groups$Names <- vapply(hits, paste, "", collapse = ", ")
+knitr::kable(groups[c("Group", "Meaning", "Unit", "Names")], align = "llll")
+```
+
+`p_HCC` is the only annual probability.
+Every other probability is per month (@sec-mistakes).
+Where the parameter values come from is described in @sec-calibration, the last
+section.
+
+`modify_params(params, overrides)` returns a copy with the named values changed.
+It stops on a name that is not a parameter, which catches typos.
+
+```{r}
+#| label: modify-params
+p2 <- modify_params(params_def, list(p_HCC = 0.03, Sens_0 = 0.3))
+c(old = params_def$p_HCC, new = p2$p_HCC)
+tryCatch(modify_params(params_def, list(p_hcc = 0.03)), error = conditionMessage)
+```
+
+The model functions take overrides by name in their `...` arguments, which
+applies `modify_params()` for you: `life_add(Sens_0 = 0.3)` and
+`life_add(params = p2)` are different ways to set the same value.
+
+## Natural history without surveillance {#sec-natural}
+
+`progress_untreated(n, t)` moves `n` people from cirrhosis through `t` monthly
+steps with no scans and no diagnosis.
+It uses `p_HCC` and `p_0` to `p_D` and returns a one-row tibble with the number
+of people in each state at month `t`.
+
+```{r}
+#| label: untreated
+progress_untreated(n = 1000, t = 120)
+```
+
+The function returns the state at month `t` only, so a loop over `t` gives the
+state over time.
+The next figure shows the number of people in each HCC stage per 1000 people
+with cirrhosis.
+
+```{r}
+#| label: fig-occupancy
+#| fig-width: 7
+#| fig-height: 3.6
+#| fig-cap: "People in each undiagnosed HCC stage, per 1000 people starting with cirrhosis, by month, when nobody is scanned."
+months <- seq(0, 240, by = 3)
+occ <- do.call(rbind, lapply(months, function(t) {
+  cbind(month = t, progress_untreated(n = 1000, t = t))
+}))
+long <- tidyr::pivot_longer(
+  occ[c("month", stage_list[2:6])],
+  -month,
+  names_to = "State",
+  values_to = "People"
+)
+long$State <- factor(long$State, levels = stage_list[2:6])
+ggplot(long, aes(month, People, colour = State)) +
+  geom_line(linewidth = 0.8) +
+  scale_colour_viridis_d() +
+  labs(x = "Months since the start", y = "People per 1000") +
+  theme_hcc(base_size = 10)
+```
+
+This function runs the base chain only.
+Growth types, competing mortality, the confirmatory test and screening are in
+the engines of the next sections.
+
+## A surveillance cohort {#sec-cohort}
+
+`screen_cohort(Pr_Att, n, t, m)` runs one group of people whose attendance is
+the same.
+`Pr_Att` is the probability of attending each scheduled scan, `m` is the
+interval between scheduled scans in months, `t` is the follow-up in months and
+`n` is the cohort size.
+
+```{r}
+#| label: screen-cohort
+res <- screen_cohort(Pr_Att = 0.5, n = 1000, t = 120, m = 6)
+names(res)
+round(rbind(dx = res$dx, undiagnosed = res$undiagnosed), 1)
+sum(res$dx) + sum(res$undiagnosed)
+```
+
+The returned list has two named vectors with one element per state.
+`dx` holds the people diagnosed in each stage during the `t` months.
+`undiagnosed` holds the people still undiagnosed at month `t`.
+The two do not sum to `n`: people who die of other causes before diagnosis, and
+people waiting in work-up at month `t`, are in neither vector (@sec-options).
+
+The stage at diagnosis is the share of `dx` in each stage.
+The next table compares a cohort that attends every scan, one that attends half
+of them and one that never attends (diagnosis by symptoms only).
+
+```{r}
+#| label: tbl-stage-at-dx
+#| tbl-cap: "Stage at diagnosis (percent of people diagnosed) for three attendance probabilities, 6-monthly scans over 120 months."
+stage_mix <- sapply(c(`Pr_Att = 0` = 0, `Pr_Att = 0.5` = 0.5, `Pr_Att = 1` = 1), function(a) {
+  dx <- screen_cohort(a, n = 1000, t = 120, m = 6)$dx[stage_list[2:6]]
+  100 * dx / sum(dx)
+})
+knitr::kable(round(stage_mix, 1), align = "rrr")
+```
+
+`life_add()` returns the life-years gained by the diagnoses: each stage's
+diagnoses times its `L_*` value, summed.
+The model has a second adherence engine, `adherence = "due"`, which `life_add()`
+needs in this paper because the parameter file holds its inputs (@sec-adherence).
+Life-years gained by surveillance are `life_add()` minus the value with all
+three attendance probabilities set to zero, where only symptoms lead to
+diagnosis.
+
+```{r}
+#| label: life-add
+ly <- life_add(n = 1000, t = 120, m = 6, adherence = "due")
+ly_none <- life_add(
+  n = 1000,
+  t = 120,
+  m = 6,
+  adherence = "due",
+  Att_Low = 0,
+  Att_Med = 0,
+  Att_High = 0
+)
+c(with_surveillance = ly, symptoms_only = ly_none, gained = ly - ly_none)
+```
+
+The unit is life-years for a cohort of 1000 people followed for 120 months.
+`life_add()` takes `n = 100` and `t = 120` by default.
+
+## Adherence classes {#sec-adherence}
+
+People differ in how often they attend.
+The parameter file describes this with three latent classes, Low, Med and High.
+`Pi_*` are the class shares, and `Att_*` are the probabilities of attending in
+a month in which a scan is due.
+
+```{r}
+#| label: adherence-params
+rbind(
+  share = unlist(params_def[ADH_PI_NAMES]),
+  attend_per_due_month = unlist(params_def[ADH_ATT_NAMES])
+)
+```
+
+The engine works as follows.
+A person starts due for a scan.
+Each month while due, the person attends with probability `Att_<class>`.
+After an attended scan the person is not due for `m` months, and then is due
+again.
+The months spent due until attending follow a geometric distribution with mean
+`1 / Att_<class>`, so the High class waits on average
+`r round(1 / params_def$Att_High, 1)` months beyond the interval.
+A class with an `Att` of 0 is never scanned.
+
+`screen_by_adherence(..., adherence = "due")` runs the three classes and adds
+their diagnoses.
+It returns a one-row tibble with the people diagnosed in each state.
+
+```{r}
+#| label: screen-by-adherence
+dx_all <- screen_by_adherence(n = 1000, t = 120, m = 6, adherence = "due")
+dx_all
+```
+
+The result is the sum over classes of a class run with `n * Pi` people and
+attendance `Att`.
+The next chunk runs the classes one at a time with `screen_cohort_due_mat()`,
+the engine below `screen_by_adherence()`.
+
+```{r}
+#| label: by-class
+by_class <- t(sapply(1:3, function(k) {
+  q <- params_def[[ADH_ATT_NAMES[k]]]
+  n_k <- 1000 * params_def[[ADH_PI_NAMES[k]]]
+  screen_cohort_due_mat(q, params_def, n_k, 120, 6)$dx
+}))
+dimnames(by_class) <- list(ADH_IDS, stage_list)
+round(rbind(by_class, Total = colSums(by_class)), 1)
+all.equal(unname(colSums(by_class)), unname(unlist(dx_all)))
+```
+
+The published 2024 model uses another engine, `adherence = "scheduled"`, with
+the inputs `p_NA`, `p_CA` and `p_Att`: a share `p_NA` never attends, a share
+`p_CA` attends every scan and the rest attend each scan with probability
+`p_Att`.
+That parameter file does not contain `Pi_*` and `Att_*`, and this paper's file
+does not contain `p_NA`, `p_CA` and `p_Att`.
+Pass the parameter list of the matching paper through `params`.
+
+```{r}
+#| label: scheduled
+p1 <- load_params(paper_path("data", "Parameters.csv", paper = "2024-cancers"))
+unlist(p1[c("p_NA", "p_CA", "p_Att")])
+life_add(params = p1, n = 1000, adherence = "scheduled")
+tryCatch(life_add(p_NA = 0.2), error = conditionMessage)
+```
+
+## Options of the extended model {#sec-options}
+
+The extended model has three optional features.
+Each is controlled by parameters, so a switch is an override.
+The parameter file switches all three on.
+
+```{r}
+#| label: option-values
+unlist(params_def[c(TYPE_NAMES, MORT_NAMES, "Spec_US", "Spec_Conf", "Conf_delay", "Conf_p")])
+```
+
+**Growth types.**
+A person who develops HCC is given one of three tumour growth types, Fast, Int
+or Slow, with shares `Pi_Fast`, `Pi_Int` and `Pi_Slow`.
+The type is fixed from onset to the end of the run.
+The monthly progression probability of a stage is `1 - (1 - p_X)^theta` for
+the type's multiplier `theta`, with `theta = 1` for Int, `Theta_Fast` for Fast
+and `Theta_Slow` for Slow.
+`growth_types()` returns the base values of the five parameters.
+To switch the feature off, put every person in the Int type with
+`Pi_Fast = 0, Pi_Int = 1, Pi_Slow = 0`.
+
+**Confirmatory test.**
+A positive ultrasound sends the person to a confirmatory test.
+`Spec_US` is the probability that an attended scan is negative for a person
+without HCC, so `1 - Spec_US` creates false-positive recalls.
+With `Conf_delay = 1` a recalled person waits in a Recall state, where HCC can
+still progress or present with symptoms, and the test happens each month with
+probability `Conf_p`.
+With `Conf_delay = 0` the test happens in the month of the scan.
+The test finds HCC in stage X with probability `Sens_Conf_X`, and a person
+without HCC is falsely diagnosed with probability `1 - Spec_Conf`.
+To switch the feature off, use `Spec_US = 1, Spec_Conf = 1, Conf_delay = 0` and
+`Sens_Conf_* = 1`.
+
+**Competing mortality.**
+`Mu_bg` is the monthly probability that an undiagnosed person dies of a cause
+other than HCC.
+`Mu_0` to `Mu_C` are the monthly probabilities of HCC death from the
+undiagnosed stages 0 to C.
+Deaths happen before progression each month.
+To switch the feature off, set all five to 0.
+
+```{r}
+#| label: options-run
+off_types <- list(Pi_Fast = 0, Pi_Int = 1, Pi_Slow = 0)
+off_conf <- c(
+  list(Spec_US = 1, Spec_Conf = 1, Conf_delay = 0),
+  setNames(as.list(rep(1, 5)), STAGE_CONF_NAMES)
+)
+off_mort <- setNames(as.list(rep(0, 5)), MORT_NAMES)
+
+run_options <- function(over) {
+  p <- modify_params(params_def, over)
+  d <- screen_by_adherence_mat(p, 1000, 120, 6, "due", detail = TRUE)
+  data.frame(
+    life_years = life_add(params = p, n = 1000, adherence = "due"),
+    diagnosed = sum(d$dx),
+    false_diagnoses = d$false_dx,
+    non_HCC_deaths = sum(d$deaths_bg)
+  )
+}
+settings <- list(
+  `all three on (parameter file)` = list(),
+  `growth types off` = off_types,
+  `confirmatory test off` = off_conf,
+  `competing mortality off` = off_mort,
+  `all three off` = c(off_types, off_conf, off_mort)
+)
+tab <- do.call(rbind, lapply(settings, run_options))
+knitr::kable(round(tab, 1), align = "rrrr")
+```
+
+Each row is a cohort of 1000 people over 120 months.
+`screen_by_adherence_mat(params, n, t, m, adherence, detail = TRUE)` is the
+matrix form of `screen_by_adherence()`.
+With `detail = TRUE` it returns a list with `dx` and the work-up and death
+counts: `recalls`, `fp_recalls`, `conf_tests`, `false_dx`, `missed_at_conf`,
+`in_recall`, `deaths_bg`, `deaths_hcc` and, for `adherence = "due"`, `scans`.
+`modify_params()` accepts the option names even when a parameter file does not
+contain them, so the same overrides work on the 2024 parameter list.
+
+## The stochastic engine {#sec-stochastic}
+
+`simulate_by_adherence()` takes the same arguments as `screen_by_adherence()`
+and moves individual people.
+It draws each person's adherence class and each month's events at random, and
+it returns a named vector with the number of people diagnosed in each state.
+It uses R's random number generator, so `set.seed()` makes a run repeatable.
+
+```{r}
+#| label: one-run
+set.seed(2026)
+sim <- simulate_by_adherence(n = 1000, t = 120, m = 6, adherence = "due")
+det <- unlist(screen_by_adherence(n = 1000, t = 120, m = 6, adherence = "due"))
+round(rbind(stochastic = sim, deterministic = det), 1)
+```
+
+The deterministic row is the expected value, and the stochastic row scatters
+around it.
+Life-years are the diagnoses times `L_*`, in both engines.
+
+```{r}
+#| label: life-years-sim
+ly_dx <- function(dx) sum(dx[stage_list[2:6]] * unlist(params_def[STAGE_L_NAMES]))
+c(stochastic = ly_dx(sim), deterministic = ly_dx(det))
+all.equal(ly_dx(det), life_add(n = 1000, t = 120, m = 6, adherence = "due"))
+```
+
+One run is noisy, so repeat it.
+The next chunk runs 20 seeded repeats at each of three cohort sizes and reports
+the life-years per 1000 people.
+
+```{r}
+#| label: tbl-sim-size
+#| tbl-cap: "Life-years per 1000 people over 20 stochastic runs at three cohort sizes, against the deterministic value."
+set.seed(2027)
+size_tab <- do.call(rbind, lapply(c(100, 1000, 10000), function(n) {
+  y <- replicate(20, ly_dx(simulate_by_adherence(n = n, adherence = "due"))) / n * 1000
+  data.frame(
+    n = n,
+    mean = mean(y),
+    sd = sd(y),
+    relative_sd = sd(y) / mean(y),
+    deterministic = life_add(n = 1000, adherence = "due")
+  )
+}))
+knitr::kable(round(size_tab, 3), align = "rrrrr")
+```
+
+The spread falls as `n` grows, roughly with its square root, and the table gives
+the number of people needed for a chosen relative spread.
+Use the deterministic engine for expected values and the stochastic engine when
+you need the variation between cohorts or individual histories.
+
+## What-if questions {#sec-whatif}
+
+A what-if is the same calculation with changed inputs.
+The pattern is to compute a baseline with `life_add()`, change inputs with
+`modify_params()` or with an argument such as `m`, and subtract.
+The helper below returns the extra life-years per 1000 people over 120 months.
+
+```{r}
+#| label: whatif-helper
+base_ly <- life_add(n = 1000, t = 120, m = 6, adherence = "due")
+extra_ly <- function(over = list(), m = 6) {
+  p <- modify_params(params_def, over)
+  life_add(params = p, n = 1000, t = 120, m = m, adherence = "due") - base_ly
+}
+```
+
+Three examples:
+
+1. A shorter interval: scans every 3 months instead of 6.
+2. Higher adherence: a share of 0.10 moves from the Low class to the High class.
+3. Better sensitivity: ultrasound sensitivity rises by 0.05 in stages 0, A and B.
+
+```{r}
+#| label: whatif-run
+shift <- 0.10
+better <- list(
+  Sens_0 = min(1, params_def$Sens_0 + 0.05),
+  Sens_A = min(1, params_def$Sens_A + 0.05),
+  Sens_B = min(1, params_def$Sens_B + 0.05)
+)
+whatif <- data.frame(
+  Scenario = c("Interval 3 months", "10% of people move from Low to High", "Sensitivity +0.05"),
+  Extra_life_years = c(
+    extra_ly(m = 3),
+    extra_ly(list(
+      Pi_Low = params_def$Pi_Low - shift,
+      Pi_High = params_def$Pi_High + shift
+    )),
+    extra_ly(better)
+  )
+)
+knitr::kable(whatif, digits = 1, align = "lr")
+```
+
+```{r}
+#| label: fig-whatif
+#| fig-width: 6.5
+#| fig-height: 3
+#| fig-cap: "Extra life-years per 1000 people over 120 months for three what-if scenarios, against the parameter file's values."
+whatif$Scenario <- factor(whatif$Scenario, levels = rev(whatif$Scenario))
+ggplot(whatif, aes(Extra_life_years, Scenario)) +
+  geom_col(width = 0.6, fill = "grey45") +
+  labs(x = "Extra life-years per 1000 people", y = NULL) +
+  theme_hcc(base_size = 10)
+```
+
+A sweep repeats the calculation over a grid.
+The next chunk sweeps the interval for two adherence settings.
+
+```{r}
+#| label: tbl-sweep
+#| tbl-cap: "Extra life-years per 1000 people over 120 months for scan intervals of 1 to 12 months, with the base adherence and with 10% of people moved from Low to High."
+intervals <- c(1, 2, 3, 4, 6, 9, 12)
+more_high <- list(
+  Pi_Low = params_def$Pi_Low - shift,
+  Pi_High = params_def$Pi_High + shift
+)
+sweep_tab <- data.frame(
+  Interval = intervals,
+  Base_adherence = sapply(intervals, function(m) extra_ly(m = m)),
+  More_High = sapply(intervals, function(m) extra_ly(more_high, m = m))
+)
+knitr::kable(sweep_tab, digits = 1, align = "rrr")
+```
+
+The interval of 6 months is the base, so its row for the base adherence is 0.
+A negative value means fewer life-years than the base.
+
+`R/scenarios.R` holds the scenarios of the published 2024 model as data
+(`scenario_defs`, `risk_multipliers`) and runs them over many parameter sets
+with `run_scenarios()`.
+They are written for the inputs `p_NA`, `p_CA` and `p_Att`, so they run with
+`options(hcc.paper = "2024-cancers")` and not with this paper's parameter file.
+For this paper's inputs use the pattern above.
+
+```{r}
+#| label: scenarios-2024
+#| eval: false
+options(hcc.paper = "2024-cancers")
+source("R/setup.R")
+source("R/model_core.R")
+source("R/scenarios.R")
+names(scenario_defs)
+```
+
+## Function index {#sec-index}
+
+```{r}
+#| label: tbl-index
+#| tbl-cap: "The main user-facing functions."
+index <- data.frame(
+  Function = c(
+    "paper_path(...)",
+    "load_params(csv, column)",
+    "modify_params(params, overrides)",
+    "annual_to_monthly(p)",
+    "transition_matrix(p_HCC_month, p_stage)",
+    "progress_untreated(..., n, t, params)",
+    "screen_cohort(Pr_Att, ..., n, t, m, params)",
+    "screen_by_adherence(..., n, t, m, params, adherence, init)",
+    "screen_by_adherence_mat(params, n, t, m, adherence, init, detail)",
+    "screen_cohort_due_mat(q, params, n, t, m, init)",
+    "life_add(..., n, t, m, params, adherence, init)",
+    "life_add_vec(params, n, t, m, adherence, init)",
+    "simulate_cohort(Pr_Att, ..., n, t, m, params, detail)",
+    "simulate_cohort_due(q, ..., n, t, m, params, init, detail)",
+    "simulate_by_adherence(..., n, t, m, params, adherence, init, detail)",
+    "growth_types()",
+    "run_scenarios(param_rows, defs, risk, derive_sym_b)",
+    "theme_hcc(base_size)"
+  ),
+  File = c(
+    "setup.R",
+    "setup.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "model_core.R",
+    "simulation.R",
+    "simulation.R",
+    "simulation.R",
+    "growth_types.R",
+    "scenarios.R",
+    "plot_theme.R"
+  ),
+  Purpose = c(
+    "Path inside the active paper's folder",
+    "Read a parameter file into a named list",
+    "Set named parameters; stop on unknown names",
+    "Convert an annual probability to a monthly one",
+    "The 7 x 7 monthly transition matrix",
+    "Cohort with no scans and no diagnosis, state at month t",
+    "One group with attendance probability Pr_Att per scheduled scan",
+    "All adherence classes, summed",
+    "As screen_by_adherence(), for N parameter sets, optional detail",
+    "One adherence class of the due engine, for a monthly attendance q",
+    "Life-years from the diagnoses of a cohort",
+    "As life_add(), for N parameter sets at once",
+    "Stochastic form of screen_cohort()",
+    "Stochastic form of one due-engine class",
+    "Stochastic form of screen_by_adherence()",
+    "Base growth-type shares and multipliers",
+    "Scenarios by risk level and parameter set (2024 parameter names)",
+    "The project's ggplot theme"
+  ),
+  Returns = c(
+    "Character path",
+    "Named list",
+    "Named list",
+    "Numeric, same shape as p",
+    "7 x 7 matrix",
+    "One-row tibble, people per state",
+    "List: dx and undiagnosed, named vectors of length 7",
+    "One-row tibble, people diagnosed per state",
+    "Matrix N x 7, or a list with detail = TRUE",
+    "List of N x 7 matrices and counts",
+    "One number, life-years",
+    "Numeric vector of length N",
+    "Named vector of length 7, or a list with detail = TRUE",
+    "Named vector of length 7, or a list with detail = TRUE",
+    "Named vector of length 7, or a list with detail = TRUE",
+    "Named vector of 5 values",
+    "Long tibble: draw, scenario, risk, ly, diff",
+    "A ggplot2 theme"
+  )
+)
+fn <- sub("\\(.*", "", index$Function)
+stopifnot(vapply(fn, exists, TRUE))
+defined <- mapply(
+  function(f, file) {
+    any(startsWith(readLines(file.path("R", file)), paste0(f, " <- function")))
+  },
+  fn,
+  index$File
+)
+stopifnot(defined)
+names(index)[2] <- "File in R/"
+# Column widths of a pandoc pipe table follow the dashes of the separator row.
+tab_lines <- knitr::kable(index, format = "pipe", align = "llll")
+tab_lines[2] <- paste0(
+  "|",
+  paste(vapply(c(38, 16, 28, 28), strrep, "", x = "-"), collapse = "|"),
+  "|"
+)
+knitr::asis_output(paste(tab_lines, collapse = "\n"))
+```
+
+## Common mistakes {#sec-mistakes}
+
+**Annual and monthly probabilities.**
+`p_HCC` is an annual probability.
+`progress_untreated()` and the engines convert it with `annual_to_monthly()`,
+and every other probability in the parameter file is already monthly.
+When you supply an annual probability for another input, convert it first.
+
+```{r}
+#| label: annual-monthly
+annual_to_monthly(params_def$p_HCC)
+annual_to_monthly(0.10)
+1 - (1 - annual_to_monthly(0.10))^12
+```
+
+**The meaning of attendance.**
+`Pr_Att` in `screen_cohort()` is the probability of attending each scheduled
+scan, and the scans are every `m` months.
+`Att_*` is the probability of attending in any one month while due, and the
+person is due again `m` months after a scan.
+The two are not comparable: a value of 0.3 means three scans in ten for
+`Pr_Att` and three attended months in ten due months for `Att_*`.
+
+**Runs with different horizons.**
+`life_add()` sums the diagnoses made within `t` months, so a run with a longer
+`t` always gives a larger number.
+Compare runs only at the same `t` and the same `n`.
+
+```{r}
+#| label: horizons
+c(
+  t60 = life_add(n = 1000, t = 60, adherence = "due"),
+  t120 = life_add(n = 1000, t = 120, adherence = "due"),
+  t120_n100 = life_add(n = 100, t = 120, adherence = "due")
+)
+```
+
+**A file is not sourced.**
+The error `could not find function "life_add"` means `R/model_core.R` was not
+sourced in this session.
+Source `R/setup.R` first, then the other files, after setting `hcc.paper`.
+
+**The wrong paper's names.**
+Parameter names differ between the 2024 file and this paper's file, and the
+functions stop on a name that is not in the list (@sec-adherence).
+If `hcc.paper` is not set, `params_def` is the 2024 parameter list.
+
+**Seeds.**
+The deterministic engine does not use random numbers.
+The stochastic engine does, so set a seed before each run you want to repeat.
+
+```{r}
+#| label: seeds
+set.seed(1)
+a <- ly_dx(simulate_by_adherence(n = 500, adherence = "due"))
+set.seed(1)
+b <- ly_dx(simulate_by_adherence(n = 500, adherence = "due"))
+d <- ly_dx(simulate_by_adherence(n = 500, adherence = "due"))
+c(same_seed = a == b, next_draw = a == d)
+```
+
+## Calibration and where the parameter values come from {#sec-calibration}
+
+This section holds everything about how the parameter values are produced.
+
+**The parameter file is the source of truth.**
+Paths in this section are relative to `papers/stochastic/`.
+`data/Parameters.csv` holds the values the model reads, with a range for each.
+`data/Parameters_sources.csv` holds, for each parameter, the source of its
+value in the column `SOURCE`.
+The two files list the same parameters in the same order.
+
+```{r}
+#| label: sources
+src <- read.csv(paper_path("data", "Parameters_sources.csv"), fileEncoding = "UTF-8-BOM")
+names(src)
+identical(src$PARAMETER, names(params_def))
+src[src$PARAMETER %in% c("p_HCC", "Sens_B", "Sym_0"), c("PARAMETER", "SOURCE")]
+```
+
+The values come from three calibrations, which are run in this order.
+
+1. **Adherence classes.**
+   The class shares `Pi_Low`, `Pi_Med` and `Pi_High` and the attendance
+   probabilities `Att_Med` and `Att_High` are fitted to aggregate counts of
+   attended scans (`A`) and months due without a scan (`F`) per person, with
+   `Att_Low` fixed at 0.
+   The script is `analysis/01_fit_adherence.R`.
+   Its intervals are percentile intervals of a resampling of people.
+2. **Growth types.**
+   The type shares `Pi_*` and multipliers `Theta_*` come from a random-effects
+   lognormal fit to per-study tumour volume doubling times, which is then
+   adjusted to the onset distribution of the target population.
+   The script is `tools/fit_growth_types.R`, and it writes one row per variant
+   to `data/growth_types_fit.csv`.
+   `growth_types()` reads the `base` row, so no fit runs when you call it.
+3. **Natural history.**
+   The progression probabilities `p_0` to `p_D`, the sensitivities `Sens_0` and
+   `Sens_A` and the symptom probabilities `Sym_A` to `Sym_C` are fitted by
+   maximum likelihood to stage medians, stage mixes at diagnosis and a
+   stage-0 sojourn time, given the growth types.
+   The script is `tools/fit_p2_natural_history.R`.
+   Its intervals are profile-likelihood intervals, and a parametric bootstrap
+   gives the band used in the validation table.
+
+**Rerunning.**
+These commands are expensive and are not run when this guide is rendered.
+Run them from the repository root.
+
+```{bash}
+#| label: shell-calibration
+#| eval: false
+Rscript papers/stochastic/analysis/01_fit_adherence.R   # add --bootstrap to resample
+Rscript tools/fit_growth_types.R                        # all variants
+Rscript tools/fit_p2_natural_history.R --cores 8        # all stages
+Rscript tools/fit_p2_natural_history.R --stage fit      # or: profile, bootstrap
+Rscript papers/stochastic/run_all.R                     # adherence, validation table, reports
+```
+
+The natural-history script has three stages: `fit`, `profile` and `bootstrap`.
+A single stage reads the earlier stages from the output file and rewrites it.
+On 8 cores the multi-start `fit` takes about 12 minutes, the `profile` stage
+about 42 minutes and the `bootstrap` with B = 500 about 4.5 hours.
+`--cores` sets the number of forked workers and does not change the result.
+The script does not write `Parameters.csv`: copy the fitted values into it by
+hand.
+The growth types are fixed in the natural-history fit, so run the growth-type
+script first.
+
+**Reading the fit file.**
+The natural-history fit is stored in
+`data-derived/p2_nh_fit.rds`.
+Read it with `readRDS()` and look at the names.
+
+```{r}
+#| label: read-fit
+nh <- readRDS(paper_path("data-derived", "p2_nh_fit.rds"))
+names(nh)
+round(nh$mle, 4)
+nh$nll
+```
+
+`mle` holds the point estimates of the parameters, `nll` the minimum of the
+negative log-likelihood and `free` the names that were free.
+`se_natural` and `se_logit` are standard errors from the Hessian on the
+natural and unconstrained scales, and `hessian` and `eigen` show which
+parameters are weakly identified.
+The elements of later stages appear in the file when those stages have run.
+
+The growth-type file holds one row per variant.
+
+```{r}
+#| label: read-growth
+gt <- read.csv(paper_path("data", "growth_types_fit.csv"))
+names(gt)
+gt[gt$variant == "base", c("variant", "Pi_Fast", "Pi_Int", "Pi_Slow", "Theta_Fast", "Theta_Slow")]
+```
+
+The adherence resampling is stored in
+`data-derived/adherence_bootstrap.rds`.
+Each row of `draws` is one resample of people refitted.
+
+```{r}
+#| label: read-adherence
+ab <- readRDS(paper_path("data-derived", "adherence_bootstrap.rds"))
+names(ab)
+dim(ab$draws)
+colnames(ab$draws)
+round(apply(ab$draws[, 1:6], 2, quantile, c(0.025, 0.975)), 3)
+```
+
+**The validation table.**
+`nh_write_validation()` in `R/validate_nh.R` compares the model with data that
+were not used for the values, and with data that were.
+It writes `output/validate_natural_history.csv` with one row
+per comparison and a `status` of `pass`, `flag` or `info`.
+It needs the bootstrap draws of the natural-history script, and
+`run_all.R` calls it.
+
+```{r}
+#| label: read-validation
+vfile <- paper_path("output", "validate_natural_history.csv")
+if (file.exists(vfile)) {
+  val <- read.csv(vfile)
+  print(table(val$status))
+  print(table(val$comparison, val$status))
+} else {
+  message("The validation table has not been written yet.")
+}
+```
+
+**Reports.**
+The reports in `output/reports/` give the detail.
+
+| Report | Source | Content |
+|--------|--------|---------|
+| 01 | `analysis/01_adherence_report.qmd` | Adherence classes: model comparison, intervals, goodness of fit |
+| 02 | `analysis/02_growth_types.qmd` | Growth types: per-study data, fit, mapping to the types |
+| 03 | `analysis/03_validate_natural_history.qmd` | Validation table and its flags |
+| S1 | `analysis/S1_bayesian_model.qmd` | Outline of a full Bayesian version of the calibration |
+
+`R/render_reports.R` renders them with `render_reports()`, and this guide is
+the first entry of `report_sources()`.
