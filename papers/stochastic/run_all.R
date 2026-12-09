@@ -26,8 +26,10 @@ for (f in c(
   "setup",
   "model_core",
   "bootstrap",
+  "tvdt_fit",
   "growth_types",
   "calibration_p2",
+  "fit_p2",
   "validate_nh",
   "render_reports"
 )) {

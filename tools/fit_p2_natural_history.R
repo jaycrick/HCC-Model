@@ -1,30 +1,50 @@
 #!/usr/bin/env Rscript
 # Paper-2 natural-history fit: multi-start MLE, diagnostics, profile
 # likelihoods and a parametric bootstrap of nll_p2() (R/calibration_p2.R).
-# Plan NH-v1 S7, findings F11 (identifiability) and F15 (median likelihood).
+# The building blocks (start design, profile grid and crossings, bootstrap
+# datasets, parameter rows, CSV writer) are in R/fit_p2.R.
 #
 # Usage (from the project root):
-#   Rscript tools/fit_p2_natural_history.R [--stage fit|profile|bootstrap|all]
-#                                          [--B 500] [--cores 1] [--pilot]
-#                                          [--out <path>]
+#   Rscript tools/fit_p2_natural_history.R
+#       [--stage fit|profile|bootstrap|rows|all] [--B 500] [--cores 1]
+#       [--pilot] [--out <path>] [--write-csv] [--csv <path>]
 #
 #   --stage  which stage(s) to run (default all). A single stage reads the
-#            earlier stages from --out, and rewrites --out.
+#            earlier stages from --out, and rewrites --out. Stage `rows`
+#            rebuilds only `param_rows` from the stored fit, profile and
+#            bootstrap (no refitting).
+#   --write-csv  write the ten fitted rows of `param_rows` into the parameter
+#            CSV (p2_write_param_rows(): other rows stay byte-identical)
+#   --csv    CSV for --write-csv (default papers/stochastic/data/Parameters.csv)
 #   --B      bootstrap resamples (default 500; --pilot: 20)
 #   --cores  forked workers (default 1); results do not depend on it
 #   --pilot  B = 20, 5-point profiles, output to
 #            the git-ignored papers/stochastic/output/p2_nh_fit_pilot.rds
 #   --free   comma list of free parameters (default: P2_PAR_NAMES without
-#            Sens_B, which is fixed at its Parameters.csv value, plan F11)
+#            Sens_B, which is fixed at its Parameters.csv value)
 #   --exclude  comma list of "dataset|group" stage-mix fit groups to drop
 #   --mixed-s  programme share of the mixedNS regime (default P2_MIXED_S)
 #   --out    output rds (default papers/stochastic/data-derived/p2_nh_fit.rds)
+#   --params-csv  parameter CSV read for the base parameters and the centre
+#            start (default papers/stochastic/data/Parameters.csv)
+#   --growth-csv  growth-types variants file (default
+#            papers/stochastic/data/growth_types_fit.csv)
+#   --growth-variant  row of --growth-csv that supplies the growth types
+#            (default base)
+#   --terms  comma list of likelihood terms (default P2_TERMS: medians,
+#            khalili, stage_mix, nathani; "hong_analytic" is also accepted)
+#   --nathani-centre  centre (months) of the Nathani stage-0 sojourn term
+#            (default P2_NATHANI_CENTRE); not valid with the bootstrap stage
+#   --dispersed  number of Halton starts added to the 8 starts around the
+#            parameter CSV (default P2_N_DISPERSED_STARTS = 8)
 #
 # No RNG outside the bootstrap draws (seed P2_NH_SEED, RESAMPLE_RNG_KIND,
 # generated serially before any parallel work); no timestamps in the rds, so a
-# rerun with the same flags is identical. Does not touch Parameters.csv; the
-# `param_rows` data frame is CSV-ready (POINT = MLE, LOWER/UPPER = bootstrap
-# 2.5 / 97.5 %).
+# rerun with the same flags is identical. Parameters.csv is written only with
+# --write-csv. The `param_rows` data frame is CSV-ready: POINT = MLE,
+# LOWER/UPPER = bootstrap 2.5 / 97.5 % percentiles, except the parameters in
+# P2_PROFILE_INTERVAL_PARAMS, which use the profile-likelihood interval
+# (p2_param_rows()).
 
 args <- commandArgs(trailingOnly = TRUE)
 get_arg <- function(flag, default = NA) {
@@ -35,7 +55,8 @@ pilot <- "--pilot" %in% args
 # --smoke: tiny budgets to test the script end to end (not a valid fit)
 smoke <- "--smoke" %in% args
 stage_sel <- get_arg("--stage", "all")
-stopifnot(stage_sel %in% c("fit", "profile", "bootstrap", "all"))
+stopifnot(stage_sel %in% c("fit", "profile", "bootstrap", "rows", "all"))
+write_csv <- "--write-csv" %in% args
 B <- as.integer(get_arg("--B", if (pilot) 20 else 500))
 cores <- as.integer(get_arg("--cores", 1))
 options(hcc.paper = "stochastic")
@@ -46,11 +67,13 @@ suppressPackageStartupMessages({
   library(hypogeom)
   library(DescTools)
 })
-source(here::here("R", "setup.R"))
-source(here::here("R", "model_core.R"))
-source(here::here("R", "bootstrap.R"))
-source(here::here("R", "growth_types.R"))
-source(here::here("R", "calibration_p2.R"))
+source(here::here("R", "setup.R"), local = TRUE)
+source(here::here("R", "model_core.R"), local = TRUE)
+source(here::here("R", "bootstrap.R"), local = TRUE)
+source(here::here("R", "tvdt_fit.R"), local = TRUE)
+source(here::here("R", "growth_types.R"), local = TRUE)
+source(here::here("R", "calibration_p2.R"), local = TRUE)
+source(here::here("R", "fit_p2.R"), local = TRUE)
 if (!is.na(get_arg("--mixed-s"))) {
   P2_MIXED_S <- as.numeric(get_arg("--mixed-s"))
 }
@@ -79,9 +102,26 @@ tick <- function(label, t0) {
   message(sprintf("[time] %s: %.1f s", label, (proc.time() - t0)[["elapsed"]]))
 }
 
+growth_variant <- get_arg("--growth-variant", "base")
+terms_sel <- get_arg("--terms", paste(P2_TERMS, collapse = ","))
+terms_sel <- strsplit(terms_sel, ",")[[1]]
+stopifnot(all(terms_sel %in% c(P2_TERMS, "hong_analytic")))
+centre_sel <- as.numeric(get_arg("--nathani-centre", P2_NATHANI_CENTRE))
+stopifnot(is.finite(centre_sel), centre_sel > 0)
+if (run_stage("bootstrap") && centre_sel != P2_NATHANI_CENTRE) {
+  stop("--nathani-centre is not supported with the bootstrap stage")
+}
+
 # ----- Setup ---------------------------------------------------------------------
 
-base <- p2_base_params()
+base <- p2_base_params(
+  params_csv = get_arg(
+    "--params-csv",
+    here::here("papers", "stochastic", "data", "Parameters.csv")
+  ),
+  growth_csv = get_arg("--growth-csv", do.call(here::here, as.list(GROWTH_FIT_CSV))),
+  variant = growth_variant
+)
 FREE <- strsplit(
   get_arg("--free", paste(setdiff(P2_PAR_NAMES, "Sens_B"), collapse = ",")),
   ","
@@ -102,7 +142,16 @@ full_par <- function(p, fixed = fixed_all) {
 }
 to_par <- function(z) p2_z_to_par(z, FREE, fixed_all)
 to_z <- function(p) p2_par_to_z(p, FREE, fixed_all)
-nll <- function(par, ...) nll_p2(par, base = base, exclude = excl, ...)
+nll <- function(par, nathani_centre = centre_sel, ...) {
+  nll_p2(
+    par,
+    terms = terms_sel,
+    base = base,
+    exclude = excl,
+    nathani_centre = nathani_centre,
+    ...
+  )
+}
 
 # Objective on the scaled-logit scale; non-finite values get a large penalty.
 make_obj <- function(...) {
@@ -142,13 +191,6 @@ fit_from <- function(obj, z0, nm_maxit = nm_max_fit, nm = TRUE) {
   )
 }
 
-# Deterministic start perturbations on the logit scale (no RNG).
-perturb_z <- function(z, j) {
-  amp <- c(0.5, 0.5, 0.5, 0.5, 1, 1, 1)[j]
-  sg <- sign(sin(seq_along(z) * j * 1.7))
-  pmin(pmax(z + amp * sg, Z_LO + 0.1), Z_HI - 0.1)
-}
-
 at_bound <- function(z, tol = 0.01) any(z <= Z_LO + tol | z >= Z_HI - tol)
 
 # ----- Stage 1: point fit and diagnostics ------------------------------------------
@@ -160,7 +202,13 @@ if (run_stage("fit")) {
   t0 <- proc.time()
   obj <- make_obj()
   z_csv <- to_z(csv_par[FREE])
-  starts <- c(list(z_csv), lapply(1:7, function(j) perturb_z(z_csv, j)))
+  design <- p2_start_design(
+    z_csv,
+    Z_LO,
+    Z_HI,
+    as.integer(get_arg("--dispersed", P2_N_DISPERSED_STARTS))
+  )
+  starts <- design$starts
   message("Multi-start fit (", length(starts), " starts) ...")
   fits <- parallel::mclapply(
     starts,
@@ -173,7 +221,7 @@ if (run_stage("fit")) {
   z_hat <- setNames(fits[[best]]$z, FREE)
   mle <- full_par(to_par(z_hat))
   starts_tbl <- data.frame(
-    start = c("csv", paste0("perturb", 1:7)),
+    start = design$labels,
     nll = vals,
     convergence = vapply(fits, function(f) f$convergence, integer(1)),
     nm_convergence = vapply(fits, function(f) f$nm_convergence, integer(1))
@@ -252,6 +300,9 @@ if (run_stage("fit")) {
     mle = mle,
     free = FREE,
     exclude = excl,
+    growth_variant = growth_variant,
+    terms_used = terms_sel,
+    nathani_centre = centre_sel,
     mixed_s = P2_MIXED_S,
     nll = as.numeric(nll_at),
     terms = attr(nll_at, "terms"),
@@ -295,25 +346,8 @@ if (run_stage("profile")) {
   nll_min <- res$nll
   prof_one <- function(i) {
     nm <- FREE[[i]]
-    se <- if (is.finite(se_z[[i]])) se_z[[i]] else 1
-    feas <- p2_feasible(nm, FREE, fixed_all)
-    # grid: MLE +- 5 SE in the z coordinate of this parameter (others at their
-    # MLE z), clipped to the feasible interval, plus both ends of that interval
-    vk <- vapply(
-      seq(-5, 5, length.out = n_grid),
-      function(k) {
-        zz <- z_hat
-        zz[[i]] <- z_hat[[i]] + k * se
-        to_par(zz)[[nm]]
-      },
-      numeric(1)
-    )
-    vals <- sort(unique(c(
-      feas[[1]],
-      pmin(pmax(vk, feas[[1]]), feas[[2]]),
-      mle[[nm]],
-      feas[[2]]
-    )))
+    se <- se_z[[i]]
+    vals <- p2_profile_values(nm, FREE, fixed_all, z_hat, se, mle, n_grid)
     npts <- length(vals)
     mid <- which.min(abs(vals - mle[[nm]]))
     out <- vector("list", npts)
@@ -377,37 +411,13 @@ if (run_stage("profile")) {
     function(nm) {
       d <- prof[prof$param == nm, ]
       d <- d[order(d$value), ]
-      d$delta[1] < 1.92 && d$delta[nrow(d)] < 1.92
+      d$delta[1] < P2_PROFILE_DELTA && d$delta[nrow(d)] < P2_PROFILE_DELTA
     },
     logical(1)
   )
-  # 95% profile interval (delta = 1.92) by linear interpolation in the
-  # parameter value; NA on a side where delta stays below 1.92 to the bound
-  cross <- function(v, d, side) {
-    o <- order(v, decreasing = side == "lower")
-    v <- v[o]
-    d <- d[o]
-    j <- which(d > 1.92)
-    j <- j[j > which.min(d)]
-    if (length(j) == 0) {
-      return(NA_real_)
-    }
-    j <- j[1]
-    v[j - 1] + (1.92 - d[j - 1]) / (d[j] - d[j - 1]) * (v[j] - v[j - 1])
-  }
-  ints <- t(vapply(
-    FREE,
-    function(nm) {
-      d <- prof[prof$param == nm, ]
-      lo <- d[d$value <= mle[[nm]], ]
-      hi <- d[d$value >= mle[[nm]], ]
-      c(
-        lower = cross(lo$value, lo$delta, "lower"),
-        upper = cross(hi$value, hi$delta, "upper")
-      )
-    },
-    numeric(2)
-  ))
+  # 95% profile interval (delta = P2_PROFILE_DELTA); NA on a side where delta
+  # stays below it to the end of the grid
+  ints <- p2_profile_intervals(prof, mle, FREE)
   res$profiles <- list(grid = prof, flat = flat, interval = ints, n_grid = n_grid)
   tick("profiles", t0)
   timings$profile <- (proc.time() - t0)[["elapsed"]]
@@ -415,78 +425,17 @@ if (run_stage("profile")) {
 
 # ----- Stage 3: parametric bootstrap -----------------------------------------------
 
-#' Draw B synthetic datasets from the fitted model (serially, seeded).
-#' Order per dataset: stage medians (D to 0: type counts by Pi, then
-#' r_hypogeom() per type, shift (6 - k) as resample_calibration_inputs()),
-#' Khalili Dx_0 and Dx_A, then one multinomial per stage-mix fit group, then
-#' (after all replicates) a lognormal Nathani centre per replicate.
-draw_p2_datasets <- function(B, mle, base, seed) {
-  had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
-  old_seed <- if (had_seed) get(".Random.seed", envir = globalenv())
-  old_kind <- RNGkind()
-  on.exit({
-    do.call(RNGkind, as.list(old_kind))
-    if (had_seed) {
-      assign(".Random.seed", old_seed, envir = globalenv())
-    } else {
-      rm(".Random.seed", envir = globalenv())
-    }
-  })
-  do.call(set.seed, c(list(seed = seed), as.list(RESAMPLE_RNG_KIND)))
-  cal <- calibration_data_for("stochastic")
-  mlen <- cal$stage$mlen
-  pt <- p2_par_types(mle, base)
-  ab <- p2_absorb(mle, base)
-  fit_rows <- p2_stage_mix_pred(mle, base)
-  fit_rows <- fit_rows[fit_rows$use == "fit", ]
-  fit_rows <- fit_rows[!paste(fit_rows$dataset, fit_rows$group, sep = "|") %in% excl, ]
-  key <- paste(fit_rows$dataset, fit_rows$group)
-  groups <- unique(key)
-  out <- vector("list", B)
-  for (b in seq_len(B)) {
-    meds <- numeric(5)
-    for (k in 5:1) {
-      nt <- as.vector(rmultinom(1, mlen[k], pt$w))
-      x <- unlist(Map(
-        function(n, p) if (n > 0) r_hypogeom(n, p[k:5]) else numeric(0),
-        nt,
-        pt$types
-      ))
-      meds[k] <- stats::median((6 - k) + x)
-    }
-    dx <- cal$dx
-    dx[["Dx_0"]] <- rbinom(1, dx[["n_early"]], ab[1])
-    dx[["Dx_A"]] <- rbinom(1, dx[["n_early"]] - dx[["Dx_0"]], ab[2] / (1 - ab[1]))
-    cnt <- numeric(nrow(fit_rows))
-    for (g in groups) {
-      r <- which(key == g)
-      cnt[r] <- as.vector(rmultinom(1, fit_rows$n[r[1]], fit_rows$pred[r]))
-    }
-    out[[b]] <- list(meds = meds, dx = dx, mix_counts = cnt)
-  }
-  # Nathani is treated as data: each replicate draws its centre around the
-  # fitted mixture sojourn (plan NH-v1 Amendment 7). Drawn after the loop so
-  # the other draws match the fixed-centre bootstrap.
-  sojourn_hat <- sum(pt$w / vapply(pt$types, function(p) p[[1]], numeric(1)))
-  nat <- exp(stats::rnorm(B, log(sojourn_hat), P2_NATHANI_SD))
-  for (b in seq_len(B)) {
-    out[[b]]$nathani_centre <- nat[b]
-  }
-  attr(out, "recipe") <- list(
-    seed = seed,
-    rng_kind = RESAMPLE_RNG_KIND,
-    mle = mle,
-    base_fixed = res$base_fixed,
-    data = cal,
-    r_version = R.version.string
-  )
-  out
-}
-
 if (run_stage("bootstrap")) {
   t0 <- proc.time()
   message("Drawing ", B, " datasets, seed ", P2_NH_SEED, " ...")
-  data_b <- draw_p2_datasets(B, mle, base, P2_NH_SEED)
+  data_b <- draw_p2_datasets(
+    B,
+    mle,
+    base,
+    P2_NH_SEED,
+    exclude = excl,
+    base_fixed = res$base_fixed
+  )
   tick("draws", t0)
   timings$draws <- (proc.time() - t0)[["elapsed"]]
 
@@ -557,24 +506,31 @@ if (run_stage("bootstrap")) {
 # ----- CSV-ready rows --------------------------------------------------------------
 
 if (!is.null(res$boot)) {
-  ok <- is.finite(res$boot$draws[, 1])
-  q <- apply(res$boot$draws[ok, , drop = FALSE], 2, quantile, c(0.025, 0.975))
-  res$param_rows <- data.frame(
-    PARAMETER = FREE,
-    POINT = unname(mle[FREE]),
-    LOWER = unname(q[1, ]),
-    UPPER = unname(q[2, ])
+  res$param_rows <- p2_param_rows(res)
+} else if (stage_sel == "rows") {
+  stop("stage 'rows' needs the bootstrap in ", out_path)
+}
+
+if (write_csv) {
+  stopifnot(!is.null(res$param_rows))
+  csv_out <- get_arg(
+    "--csv",
+    here::here("papers", "stochastic", "data", "Parameters.csv")
   )
+  p2_write_param_rows(csv_out, res$param_rows)
+  message("Wrote the fitted rows to ", csv_out)
 }
 
 saveRDS(res, out_path, version = 3)
 message("Wrote ", out_path)
-message(
-  "[time] ",
-  paste(
-    names(timings),
-    vapply(timings, round, numeric(1), 1),
-    sep = "=",
-    collapse = ", "
+if (length(timings) > 0) {
+  message(
+    "[time] ",
+    paste(
+      names(timings),
+      vapply(timings, round, numeric(1), 1),
+      sep = "=",
+      collapse = ", "
+    )
   )
-)
+}
