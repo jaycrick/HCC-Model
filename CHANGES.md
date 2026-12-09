@@ -1,6 +1,21 @@
 # Changes
 
-## Unreleased: paper 2 fit code, sensitivity fits, design notes and reports, 2026-12-09
+## 1.4.0: dependencies upgraded, 2026-12-09
+
+Version 1.4.0 collects the entries headed 1.4.0 below. No change to paper 1:
+`papers/2024-cancers/output/manuscript_values.csv` is byte-identical and the
+golden tests pass. Paper 2's likelihood at the stored fit, growth types and
+validation table are `identical()` before and after the upgrade.
+
+- `rproj.lock` upgraded: conflicted 1.2.0 -> 1.2.1, curl 8.1.0 -> 8.2.0,
+  ggplot2 4.0.4 -> 4.0.5, haven 2.5.5 -> 2.6.0, mvtnorm 1.4-2 -> 1.5-0,
+  openssl 2.6.0 -> 3.0.0, S7 1.0.0 -> 1.0.1, xfun 0.62 -> 0.63.
+- Matrix stays at 1.7-6: 1.7-7 (released 2026-12-08) has no macOS binary yet
+  and its source build needs `libintl.h`. Move it with
+  `rig proj lock -P Matrix` once the binary exists.
+- `reactable` is a dependency (interactive tables in report 01).
+
+## 1.4.0: paper 2 fit code, sensitivity fits, design notes and reports, 2026-12-09
 
 No change to paper 1 or the golden fixtures. The values in `data/Parameters.csv`
 and `data/growth_types_fit.csv` are those of the entry below.
@@ -33,7 +48,7 @@ and `data/growth_types_fit.csv` are those of the entry below.
 - New tests: `test-fit-p2-build.R`, `test-fit-p2-rows.R`,
   `test-fit-p2-sensitivity.R`, `test-tvdt-fit.R`.
 
-## Unreleased: growth types from per-study doubling-time data, paper 2 refit, 2026-12-09
+## 1.4.0: growth types from per-study doubling-time data, paper 2 refit, 2026-12-09
 
 No change to paper 1, the engine or the golden fixtures.
 
@@ -84,7 +99,7 @@ No change to paper 1, the engine or the golden fixtures.
   limitations); `S1_bayesian_model.qmd` outlines a full Bayesian version of the
   calibration (not implemented).
 
-## Unreleased: Spec_US per scan (plan NH-v1 S10), 2026-12-03
+## 1.4.0: Spec_US per scan (plan NH-v1 S10), 2026-12-03
 
 - Tzartzeva's specificity is per patient over follow-up, not per scan; so are
   the Cheng and Yoon values. `calibration_targets.csv` now tags the basis of
@@ -104,7 +119,7 @@ No change to paper 1, the engine or the golden fixtures.
   against targets 8% and 18%; three pass, Hui programme is flagged (Hui counts
   any new non-HCC lesion, so below is expected; uncertain how far).
 
-## Unreleased: paper 2 reports as Quarto (plan QR-v1), 2026-12-03
+## 1.4.0: paper 2 reports as Quarto (plan QR-v1), 2026-12-03
 
 No change to paper 1, `data/Parameters.csv` or the golden fixtures.
 
@@ -119,7 +134,7 @@ No change to paper 1, `data/Parameters.csv` or the golden fixtures.
 - `rmarkdown` added to the dev group of `rproj.toml` (`rproj.lock` updated).
 - `.gitignore`: `.quarto/` and `*_files/`.
 
-## Unreleased: paper 2 natural-history fit (plan NH-v1 S7), 2026-12-02
+## 1.4.0: paper 2 natural-history fit (plan NH-v1 S7), 2026-12-02
 
 No change to paper 1.
 
@@ -144,7 +159,7 @@ No change to paper 1.
 - `Conf_p` range is 0.36-1 (0.36 from Huang 2018's 1.6-month median work-up).
 - Tests: `test-fit-p2.R` (overrides, exclude, ordering maps).
 
-## Unreleased: paper 2 calibration (Hong 52/156, reproducible bootstrap)
+## 1.4.0: paper 2 calibration (Hong 52/156, reproducible bootstrap)
 
 No change to paper 1: its calibration data, resamples, fits, CSVs and every
 test fixture are unchanged.
@@ -182,7 +197,7 @@ test fixture are unchanged.
   `hypogeom::rhypogeom()`, paper 1 recipe against HPC resamples 1-3 (and RNG
   state restored), paper 2 resamples regenerated from their recorded recipe.
 
-## Unreleased: due-until-attend adherence model (paper 2)
+## 1.4.0: due-until-attend adherence model (paper 2)
 
 No change to paper 1: every default (`adherence = "scheduled"`, `init = "due"`)
 gives the same results as before.
