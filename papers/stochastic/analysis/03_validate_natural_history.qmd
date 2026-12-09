@@ -23,7 +23,8 @@ suppressPackageStartupMessages({
   library(DescTools)
 })
 for (f in c(
-  "setup", "model_core", "bootstrap", "growth_types", "calibration_p2", "validate_nh"
+  "setup", "model_core", "bootstrap", "tvdt_fit", "growth_types", "calibration_p2", "fit_p2",
+  "validate_nh"
 )) {
   source(here::here("R", paste0(f, ".R")))
 }
@@ -161,9 +162,8 @@ flagged.
 The band is the `Spec_US` range `r spec_lo` to `r spec_hi` per scan (point
 `r base_spec`) at the MLE, because the share does not depend on the fitted
 parameters.
-The Spec_US issue (calibration audit G-9) was addressed in S10: the literature
-values were per patient over years of follow-up, and the model now uses
-`r base_spec` per scan.
+The literature specificity values are per patient over years of follow-up;
+the model uses `r base_spec` per scan.
 The model shares are `r pc(fp$model[1])` and `r pc(fp$model[2])` against Cheng
 (`r pc(fp$target[1])`), and `r pc(fp$model[3])` and `r pc(fp$model[4])` against
 Hui (`r pc(fp$target[3])`), for the consistent6 and programme regimes.
@@ -186,3 +186,88 @@ parameters move by more than their bootstrap SD when the likelihood uses exact
 order-statistic medians instead of the approximation.
 uncertain: a flag here marks sensitivity to the likelihood approximation, not a
 failure of the fit.
+
+## Sensitivity to the growth types and to the sojourn penalty
+
+```{r}
+#| label: sens-setup
+#| include: false
+sens <- utils::read.csv(here::here("papers", "stochastic", "data", "nh_fit_sensitivity.csv"))
+sens_par <- setdiff(
+  names(sens),
+  c("label", "description", "variant", "terms", "nathani_centre", "nll", "n_starts",
+    "start_agreement", "nll_start_max")
+)
+sens_par <- sens_par[!grepl("^soj0_", sens_par)]
+```
+
+The fit stage is repeated for `r nrow(sens)` runs, each from the stored estimates
+plus dispersed starts (`r unique(sens$n_starts)` starts).
+The runs are the base; the growth-type variants without length bias (V1, kappa 0),
+with full length bias (V2, kappa 1), without the aetiology shift (V3), with the
+whole-cohort ratio (V5) and without the primary Rich row (V6); the base without
+the sojourn penalty; and the base with the penalty centre multiplied by the base
+shift of the growth types.
+The table gives the ten estimates and the stage-0 sojourn (months) of each growth
+type and of the mixture.
+`nll` is comparable only between runs with the same terms and the same growth
+types.
+Start agreement is the number of starts within 1e-4 NLL of the best start.
+
+```{r}
+#| label: sens-table
+tab_s <- sens[c("label", "nll", sens_par, grep("^soj0_", names(sens), value = TRUE),
+                "start_agreement", "n_starts")]
+num_s <- setdiff(names(tab_s), c("label", "start_agreement", "n_starts"))
+tab_s[num_s] <- lapply(tab_s[num_s], signif, 3)
+knitr::kable(tab_s, row.names = FALSE)
+```
+
+```{r}
+#| label: sens-terms
+knitr::kable(
+  sens[c("label", "description", "terms", "nathani_centre")],
+  row.names = FALSE
+)
+```
+
+```{r}
+#| label: sens-figure
+#| fig-width: 10
+#| fig-height: 8
+library(ggplot2)
+long <- do.call(rbind, lapply(sens_par, function(p) {
+  data.frame(param = p, label = sens$label, est = sens[[p]])
+}))
+long$param <- factor(long$param, levels = sens_par)
+long$label <- factor(long$label, levels = rev(sens$label))
+long$is_base <- long$label == "base"
+base_est <- long[long$is_base, ]
+ggplot(long, aes(x = est, y = label)) +
+  geom_vline(data = base_est, aes(xintercept = est), linetype = 2, colour = "grey50") +
+  geom_point(aes(colour = is_base, shape = is_base), size = 2.2) +
+  scale_colour_manual(values = c(`TRUE` = "red3", `FALSE` = "black"), guide = "none") +
+  scale_shape_manual(values = c(`TRUE` = 17, `FALSE` = 16), guide = "none") +
+  scale_x_log10(n.breaks = 4) +
+  facet_wrap(~param, scales = "free_x", ncol = 5) +
+  labs(x = "Estimate (log scale; dashed line and triangle: base)", y = NULL) +
+  theme_bw(base_size = 9) +
+  theme(axis.text.x = element_text(size = 6.5), panel.spacing.x = unit(0.6, "lines"))
+```
+
+Statements that hold for these fits:
+
+- The intervals of the progression parameters (`p_0` to `p_D`) are conditional on
+  the growth types: the growth types are fixed in every fit and are not resampled
+  in the bootstrap (MODEL_NOTES N-14).
+- The centre of the sojourn penalty is 3 volume doublings times the pooled Western
+  TVDT of 5.4 months, 16.2 months.
+  It is an in-house derivation: the penalty and the growth types draw on the same
+  doubling-time literature, and the centre applies neither the aetiology shift nor
+  the length-bias correction that the growth types use.
+  inferred: the centre; Nathani 2021 reports no sojourn time (MODEL_NOTES N-09).
+- `p_B` and `p_C` are weakly identified.
+  Their upper limits are near 1 under the monthly time step.
+  uncertain: how far the limits would fall with a finer step (MODEL_NOTES N-11).
+- The slow tail of the growth types rests on one study (Rich 2020), so the V6 run
+  shows how much the estimates depend on it (MODEL_NOTES N-15).
