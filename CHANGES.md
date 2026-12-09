@@ -261,6 +261,25 @@ gives the same results as before.
   `test-adherence-data.R` and `test-adherence-golden.R` (golden fit pinned in
   `fixtures/adherence_golden.rds`, made once by
   `fixtures/make_adherence_golden.R`). No test reads raw data.
+## 1.3.1, 2026-12-09
+
+No number of paper 1 changes: all tests pass and every ledger value is
+byte-identical to `v1.3.0`. Changes since `v1.3.0`:
+
+- Package management moved from renv to a rig project (`rproj.toml`,
+  `rproj.lock`, `rig proj sync`); only the tidyverse packages the model uses
+  are loaded.
+- Formatting with air (width 88, `persistent-line-breaks = false`, pinned to
+  0.13.0 in CI), a zero-lint gate in place of the lint ratchet, and CI on
+  Ubuntu and Windows.
+- Tests run on testthat edition 3 with locale-independent factor levels;
+  bootstrap refits run serially on Windows, where `mclapply` cannot fork.
+- Exact hypogeom PMF prefix from the fork `jaycrick/hypogeom`, pinned in
+  `rproj.toml` and `rproj.lock`: point fit about 11 times faster (S14), ledger
+  unchanged. Rerunning the refit no longer bit-reproduces the shipped draws
+  (S14, S13). A golden fixture for the likelihood was added before the bump
+  (`tests/testthat/fixtures/likelihood_golden.rds`).
+- The changes in `v1.3.0` are S12 and S13.
 
 ## Structural changes (no numerical effect; S11 below 1e-12, see entry), S1-S11
 
@@ -836,7 +855,7 @@ from G7.
 The baseline holds 6 further names (`Pr_Com_Adh_Lower/Upper`,
 `Pr_Non_Adh_Lower/Upper`, `Pr_PA_Att_Lower/Upper`) that no code in this repo
 writes. They are stale entries from the pre-publication naming, which was
-renamed to `p_CA`/`p_NA`/`p_Att` in the original repository, kept in a shared folder outside the repository (commit
+renamed to `p_CA`/`p_NA`/`p_Att` in the original repository, kept in a shared folder (commit
 e72e6aa). The old read-modify-write of `param_names.rds` never deleted them.
 The same quantities are written as `p_CA_*`, `p_NA_*`, `p_Att_*`, and those
 match the baseline `p_*` entries.

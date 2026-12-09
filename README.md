@@ -47,7 +47,8 @@ paper's DOI identifies the paper, not a version of the code.
 | Cumming et al. 2024, *Cancers* | [10.3390/cancers16152745](https://doi.org/10.3390/cancers16152745) | [`v1.1.0`](https://github.com/jaycrick/HCC-Model/tree/v1.1.0) | **Yes**: refactored and tested code; reproduces the published numbers |
 | Cumming et al. 2024, *Cancers* | [10.3390/cancers16152745](https://doi.org/10.3390/cancers16152745) | [`v1.2.0`](https://github.com/jaycrick/HCC-Model/tree/v1.2.0) | **No**: corrected calibration (G8, G9); point estimates match, some intervals do not ([errata](papers/2024-cancers/README.md#errata-and-differences-from-the-publication)) |
 | Cumming et al. 2024, *Cancers* | [10.3390/cancers16152745](https://doi.org/10.3390/cancers16152745) | [`v1.3.0`](https://github.com/jaycrick/HCC-Model/tree/v1.3.0) | **No**: same results as `v1.2.0`; per-paper layout, irreplaceable data in plain git (in the download) |
-| *(development)* | n/a | `main` | Same results as `v1.3.0` |
+| Cumming et al. 2024, *Cancers* | [10.3390/cancers16152745](https://doi.org/10.3390/cancers16152745) | [`v1.3.1`](https://github.com/jaycrick/HCC-Model/tree/v1.3.1) | **No**: same results as `v1.2.0`; rig environment, faster exact likelihood |
+| *(development)* | n/a | `main` | Same results as `v1.3.1` |
 
 A release's source download (zip or tar.gz) does **not** contain the `.rds`
 files that can be regenerated from the code: in their place it has Git LFS
@@ -56,8 +57,8 @@ gives the exact commands for each version. Files that cannot be regenerated are
 plain git files, so the downloads contain them. A `git clone` followed by
 `git lfs pull` gets everything.
 
-Tags up to and including `v1.3.0` use renv (`renv::restore()`); `main` uses
-rig (`rig proj sync`).
+Tags up to and including `v1.3.0` use renv (`renv::restore()`); `v1.3.1` and
+`main` use rig (`rig proj sync`).
 
 ---
 
