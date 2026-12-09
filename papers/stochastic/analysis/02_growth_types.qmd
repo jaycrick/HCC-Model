@@ -6,294 +6,1039 @@ execute:
 format:
   html:
     toc: true
+    number-sections: true
     embed-resources: true
   pdf:
     toc: true
+    number-sections: true
+    classoption: landscape
+    fontsize: 9pt
+    geometry: margin=1.5cm
 ---
 
 ```{r}
 #| label: setup
 #| include: false
-source(here::here("R", "growth_types.R"))
-options(width = 100)
-tab <- growth_table()
-stopifnot(all(abs(rowSums(tab[, c("Pi_Fast", "Pi_Int", "Pi_Slow")]) - 1) < 1e-12))
+options(hcc.paper = "stochastic", width = 100)
+suppressPackageStartupMessages({
+  library(hypogeom)
+  library(DescTools)
+  library(ggplot2)
+})
+for (f in c(
+  "setup", "model_core", "bootstrap", "tvdt_fit", "growth_types", "calibration_p2", "fit_p2",
+  "validate_nh", "plot_theme"
+)) {
+  source(here::here("R", paste0(f, ".R")))
+}
+pct <- function(x, d = 1) sprintf(paste0("%.", d, "f%%"), 100 * x)
+num <- function(x, d = 2) sprintf(paste0("%.", d, "f"), x)
+TYPE_COLS <- c(Fast = "#B2182B", Int = "#F4A582", Slow = "#2166AC")
+CUT_365 <- 365 / TVDT_DAYS_PER_MONTH
+CUT_90 <- 90 / TVDT_DAYS_PER_MONTH
+
+# ----- Data and base fit -----------------------------------------------------
+studies <- tvdt_studies()
+subset_ids <- c("rich_2020_primary_viral", "rich_2020_primary_nonviral")
+main <- studies[!studies$id %in% subset_ids, ]
+with_cuts <- main[!is.na(main$cut1), ]
+base_set <- with_cuts[with_cuts$hcv_majority & with_cuts$include, ]
+cnt <- c("n1", "n2", "n3", "n4")
+row_n <- rowSums(studies[cnt], na.rm = TRUE)
+names(row_n) <- studies$id
+
+fit <- fit_tvdt(base_set)
+prof <- profile_tvdt(fit)
+gt <- utils::read.csv(here::here("papers", "stochastic", "data", "growth_types_fit.csv"))
+bs <- gt[gt$variant == "base", ]
+stopifnot(
+  abs(fit$est[[1]] - bs$loc) < 1e-6,
+  abs(fit$est[[3]] - bs$sigma) < 1e-6,
+  all(abs(rowSums(gt[c("Pi_Fast", "Pi_Int", "Pi_Slow")]) - 1) < 1e-12)
+)
+M <- fit$est[[1]]
+tau <- fit$est[[2]]
+sigma <- fit$est[[3]]
+kappa0 <- bs$kappa
+shift <- bs$shift
+RICH_T1 <- c(nonviral = 15.4, viral = 5.3)
+stopifnot(abs(shift - RICH_T1[["nonviral"]] / RICH_T1[["viral"]]) < 1e-12)
 base <- growth_types()
-pct <- function(x) sprintf("%.1f%%", 100 * x)
-library(ggplot2)
-source(here::here("R", "plot_theme.R"))
-# Ref: Nathani 2021, Fig 2: range of study-level mean TVDT (months)
-STUDY_MEAN_RANGE <- c(2.2, 11.3)
-BAND_COLS <- c(Fast = "#B2182B", Int = "#F4A582", Slow = "#2166AC")
-X_MAX <- 30
-ln_mode <- exp(LN_MU - LN_SIGMA^2)
-ln_tail <- 1 - plnorm(X_MAX, LN_MU, LN_SIGMA)
-# variant display names, top to bottom in the variant figures
-vlev <- c("midpoint observed (base)", "midpoint debiased",
-          "lognormal observed", "lognormal debiased")
-var_name <- trimws(gsub("\\s+", " ", tab$variant))
-stopifnot(setequal(var_name, vlev))
 ```
 
-## Derivation
+## Data
 
-Tumour volume doubling time (TVDT) band shares come from the Nathani 2021
-meta-analysis: `r BAND_N[["Fast"]]`, `r BAND_N[["Int"]]` and `r BAND_N[["Slow"]]`
-of `r BAND_TOTAL` tumours had a TVDT below `r CUT_LO` months, between `r CUT_LO`
-and `r CUT_HI` months, and above `r CUT_HI` months (Fast, Int, Slow).
-The observed shares are `r pct(PI_OBS[["Fast"]])`, `r pct(PI_OBS[["Int"]])` and
-`r pct(PI_OBS[["Slow"]])`.
+```{r}
+#| label: data-prep
+fmt_cut <- function(x) formatC(x, format = "f", digits = 2, drop0trailing = TRUE)
+set_label <- function(r) {
+  if (r$id %in% subset_ids) {
+    "not fitted (subset of the primary row)"
+  } else if (!r$include) {
+    "excluded"
+  } else if (r$hcv_majority) {
+    "base"
+  } else if (is.na(r$hcv)) {
+    "not base (HCV share not reported)"
+  } else {
+    paste0("not base (HCV ", r$hcv, "%)")
+  }
+}
+cv <- function(r, cols) {
+  v <- unlist(r[cols])
+  v[!is.na(v)]
+}
+tab_data <- do.call(rbind, lapply(seq_len(nrow(studies)), function(i) {
+  r <- studies[i, ]
+  data.frame(
+    Study = r$id,
+    Cutoffs = paste(fmt_cut(cv(r, c("cut1", "cut2", "cut3"))), collapse = ", "),
+    Counts = paste(cv(r, cnt), collapse = "/"),
+    N = row_n[[r$id]],
+    Median = if (is.na(r$median)) "" else num(r$median, 1),
+    HCV = if (is.na(r$hcv)) "" else r$hcv,
+    HBV = if (is.na(r$hbv)) "" else r$hbv,
+    Set = set_label(r),
+    stringsAsFactors = FALSE
+  )
+}))
+pooled_n <- colSums(main[cnt], na.rm = TRUE)
+two_plus <- main[!is.na(main$cut2), ]
+share_three <- sum(two_plus[cnt], na.rm = TRUE) / sum(main[cnt], na.rm = TRUE)
+birm <- studies[studies$id == "rich_2020_birmingham", ]
+rowe <- studies[studies$id == "rowe_2014", ]
+```
 
-Progression rates scale as $p_{X,k} = 1 - (1 - p_X)^{\theta_k}$ with
-$\theta_\mathrm{Int} = 1$.
-@fig-progression plots the transform for each $\theta_k$.
-Two ways give $\theta_k$:
+Tumour volume doubling time (TVDT) data come from the meta-analysis of Nathani et
+al. (2021, Tables 1 and 2) and from Rich et al. (2020).
+Each row of the table is one study cohort with its own cut-offs; the count
+columns run from the fastest band (shortest TVDT) to the slowest.
+Cut-offs and medians are in months; HCV and HBV are the percentage of patients
+with that aetiology where the source gives it.
+Rich et al. contribute their primary cohort (cut-offs at 90 days, 9 months and
+365 days), two verification cohorts, and two subsets of the primary cohort by
+aetiology (viral: hepatitis C and B; non-viral: alcohol, NAFLD and other).
+The two subsets are never fitted together with the primary row; they serve as
+fit checks (@sec-target).
+In the primary row, `r studies$n3[studies$id == "rich_2020_primary"]` tumours lie between 9 months and 365 days: the 9-month
+cut comes from Nathani's Table 2 and the others from Rich et al.
+inferred: Nathani's 9-month cut applied to this cohort is 9 calendar months.
 
-- **midpoint:** the ratio of band midpoints (`r MIDPOINTS[["Fast"]]`,
-  `r MIDPOINTS[["Int"]]` and `r MIDPOINTS[["Slow"]]` months; the open-ended bands
-  are inferred);
-- **lognormal:** a lognormal TVDT fitted exactly to the two outer band shares,
-  with $\theta_k$ the ratio of band-conditional median TVDTs.
+```{r}
+#| label: tbl-data
+#| tbl-cap: "Per-study data. Cut-offs and medians in months; HCV and HBV in percent of patients."
+knitr::kable(tab_data, row.names = FALSE, align = "lrrrrrrl")
+```
+
+**Base set.**
+The base set is the rows with a hepatitis C majority (`hcv_majority`) that are
+included in the fit: `r nrow(base_set)` studies and `r sum(row_n[base_set$id])`
+tumours.
+The target population is cured hepatitis C cirrhosis (@sec-target), so the base
+fit uses studies in which hepatitis C is the main aetiology, in any region.
+Rows labelled "not base" are fitted only in V9 (all included rows with a
+hepatitis B share, @sec-variants).
+The Birmingham verification cohort is not in the base set: hepatitis C is
+`r birm$hcv`% of patients there (alcohol 29.8%).
+The row `rowe_2014` is excluded: its two bands are cut at a specific growth rate
+of 1% and the unit is not stated in Nathani's table, so no cut-off in months can
+be written down.
+uncertain: that cohort comes from the same centre as the Birmingham cohort, so the
+two may overlap.
+
+**Misprints and sources of bias in the pooled counts.**
+Nathani's Table 2 prints the indolent percentage of Saito 1998 as 2.9%; the count
+6 of 21 is used, which is 28.6%.
+The percentages of Cucchetti 2005 use two denominators, so counts are used.
+Nathani applies no length-bias correction: its pooled shares
+(`r pooled_n[["n1"]]` of `r sum(pooled_n)` tumours in the fastest band) are crude sums.
+They also mix two-band and three-band studies: `r sum(main[cnt], na.rm = TRUE) - sum(two_plus[cnt], na.rm = TRUE)`
+tumours (`r pct(1 - share_three, 0)`) sit in rows with a single cut-off and so have no
+intermediate band, and the pooled intermediate share is understated.
+The fitted model below uses each study's own cut-offs instead.
+Means, standard deviations and quartiles in the data file are not used in the
+likelihood; the reported median is.
+
+## Model {#sec-model}
+
+Study $i$ has cut-offs $c_{i1} < \dots < c_{iJ}$ (months), band counts
+$n_{i0},\dots,n_{iJ}$ with total $N_i$, and sometimes a reported median $m_i$.
+$T$ is TVDT in months; days are converted by dividing by `r TVDT_DAYS_PER_MONTH`.
+
+**Lognormal random-effects model (base).**
+Within study $i$, $\log T \sim \mathrm{Normal}(\mu_i, \sigma^2)$, and the study
+locations vary as $\mu_i \sim \mathrm{Normal}(M, \tau^2)$.
+The probability of band $j$ is
+$$
+P_{ij} = \Phi\!\left(\frac{\log c_{i,j+1} - \mu_i}{\sigma}\right)
+       - \Phi\!\left(\frac{\log c_{ij} - \mu_i}{\sigma}\right),
+\qquad c_{i0} = 0,\; c_{i,J+1} = \infty .
+$$
+The likelihood of study $i$ given $(\mu_i, \sigma)$ is multinomial in the band
+counts times a term for the reported median,
+$$
+L_i = \exp\Big(\sum_j n_{ij}\log P_{ij}\Big)\;
+      \phi\!\left(\log m_i;\ \mu_i,\ \tfrac{\pi}{2}\sigma^2 / N_i\right),
+$$
+where the second factor (a normal density with that variance, using the
+asymptotic variance of a sample median) is present only when $m_i$ is reported.
+The reported median enters the likelihood; the mean, the standard deviation and
+the quartiles do not, and are used only as checks.
+The study location is integrated out,
+$\int L_i\,\phi(\mu_i; M, \tau^2)\,d\mu_i$, by adaptive Gauss-Hermite quadrature
+with 40 nodes per study (nodes centred on the posterior mode of each study's
+location and scaled by its curvature, summed on the log scale).
+The parameters $(M, \log\tau, \log\sigma)$ are found by BFGS from six
+deterministic starts; intervals are profile-likelihood intervals (a drop of the
+log-likelihood by 1.92).
+
+**From the fit to the onset distribution.**
+The fitted distribution of $T$ among observed tumours is
+$\mathrm{Lognormal}(M, \sigma)$.
+The onset distribution of the target population has location
+$$
+\mu_{\mathrm{on}} = M + \log(\mathrm{shift}) - \kappa\,\sigma^2,
+$$
+with the same $\sigma$.
+Here $\kappa$ undoes length bias (@sec-debias) and $\mathrm{shift}$ moves the
+location to the target population (@sec-target); for the lognormal the two
+operations commute.
+
+**Types.**
+With cut-offs $a = (0, 3, 9)$ and $b = (3, 9, \infty)$ months and
+$F$ the cdf of $\mathrm{Lognormal}(\mu_{\mathrm{on}}, \sigma)$,
+$$
+\pi_k = F(b_k) - F(a_k), \qquad
+\bar T_k = \frac{e^{\mu_{\mathrm{on}} + \sigma^2/2}}{\pi_k}
+\left[\Phi\!\left(\tfrac{\log b_k - \mu_{\mathrm{on}} - \sigma^2}{\sigma}\right)
+    - \Phi\!\left(\tfrac{\log a_k - \mu_{\mathrm{on}} - \sigma^2}{\sigma}\right)\right],
+$$
+$$
+\theta_{\mathrm{Fast}} = \bar T_{\mathrm{Int}} / \bar T_{\mathrm{Fast}}, \qquad
+\theta_{\mathrm{Slow}} = \bar T_{\mathrm{Int}} / \bar T_{\mathrm{Slow}}, \qquad
+\theta_{\mathrm{Int}} = 1,
+$$
+where $\bar T_k$ is the mean TVDT within band $k$.
+The engine scales a progression probability $p$ by type as
+$p_k = 1 - (1 - p)^{\theta_k}$, and the type is fixed at onset.
+The mean stage-0 sojourn multiplier is
+$\sum_k \pi_k/\theta_k = E[T]/\bar T_{\mathrm{Int}}$.
+
+**Gamma variant.**
+The growth rate $R = 1/T$ is $\mathrm{Gamma}(\alpha, \beta_i)$ with
+$\log\beta_i \sim \mathrm{Normal}(B, \tau^2)$; the count and median terms use the
+implied distribution of $T$ (median $1/q_{0.5}$, with the asymptotic median
+variance from the implied density).
+The onset distribution of $R$ is $\mathrm{Gamma}(\alpha + \kappa,\ \beta\cdot
+\mathrm{shift})$: the shift multiplies the rate of $R$, and so multiplies the
+median of $T$ by the shift.
+Types come from numerical integration over the three bands.
+
+**Covariate variant.**
+$\mu_i = M + \beta\,\mathrm{hbv}_i$, with hbv the hepatitis B fraction, fitted to
+the rows with a hepatitis B share and predicted at $\mathrm{hbv} = 0$.
+
+**Other cancers.**
+Growth of other tumours is often summarised by a specific growth rate rather than
+a doubling time (Mehrara et al. 2007), and screening data for breast cancer
+indicate large variation of growth rate between tumours (Weedon-Fekjær et al.
+2008).
+A random-effects model with a within-study spread is in line with both, but no
+other cancer model is used here.
+
+## Fit {#sec-fit}
+
+```{r}
+#| label: tbl-fit
+#| tbl-cap: "Base fit: estimates with 95% profile-likelihood intervals."
+get <- function(p) prof[prof$parameter == p, ]
+fit_tab <- data.frame(
+  Parameter = c(
+    "Pooled median TVDT, exp(M) (months)", "M (log median)",
+    "tau (between-study SD of the log median)", "sigma (within-study SD of log TVDT)"
+  ),
+  Estimate = c(num(exp(M), 2), num(M, 3), num(tau, 3), num(sigma, 3)),
+  Lower = c(num(exp(get("M")$lower), 2), num(get("M")$lower, 3),
+            num(get("tau")$lower, 3), num(get("sigma")$lower, 3)),
+  Upper = c(num(exp(get("M")$upper), 2), num(get("M")$upper, 3),
+            num(get("tau")$upper, 3), num(get("sigma")$upper, 3))
+)
+knitr::kable(fit_tab, row.names = FALSE, align = "lrrr")
+```
+
+The fit uses `r fit$n_studies` studies and `r fit$n_tumours` tumours; the negative
+log-likelihood is `r num(fit$nll, 3)`.
+All `r nrow(fit$starts)` starts reach the same value (spread
+`r format(diff(range(fit$starts$nll)), digits = 2)`), the convergence codes are
+all `r unique(fit$starts$convergence)`, and the smallest eigenvalue of the Hessian
+is `r format(min(fit$hessian_eigen), digits = 3)` (positive).
+The intervals come from `profile_tvdt()`, which re-optimises the other
+parameters on a grid; the three profiles take under half a minute, so they are
+computed at render time and nothing is cached.
+Between-study variation (tau = `r num(tau, 2)`) is smaller than within-study
+spread (sigma = `r num(sigma, 2)`).
+
+```{r}
+#| label: fig-forest
+#| fig-width: 6.5
+#| fig-height: 4
+#| fig-cap: "Study medians (months, log scale). Filled points: reported median with an approximate 95% interval from the model's asymptotic median variance at the common sigma; open points: fitted median of each study at its posterior location. The grey band is the profile interval of the pooled median and the line its estimate. Studies without a reported median show only the fitted value."
+fm <- tvdt_fitted_shares(fit)$medians
+fm$se <- sqrt(pi / 2) * sigma / sqrt(fm$N)
+fm$lo <- fm$observed * exp(-1.96 * fm$se)
+fm$hi <- fm$observed * exp(1.96 * fm$se)
+fm$id <- factor(fm$id, levels = fm$id[order(fm$fitted, decreasing = TRUE)])
+ggplot(fm, aes(y = id)) +
+  annotate("rect", xmin = exp(get("M")$lower), xmax = exp(get("M")$upper),
+           ymin = -Inf, ymax = Inf, fill = "grey85") +
+  geom_vline(xintercept = exp(M)) +
+  geom_pointrange(aes(x = observed, xmin = lo, xmax = hi), size = 0.35, na.rm = TRUE) +
+  geom_point(aes(x = fitted), shape = 1, size = 2.5) +
+  scale_x_log10(breaks = c(1, 2, 4, 8, 16)) +
+  labs(x = "Median TVDT (months)", y = NULL) +
+  theme_hcc(base_size = 10)
+```
+
+```{r}
+#| label: fig-bands
+#| fig-width: 7
+#| fig-height: 5
+#| fig-cap: "Observed (grey) and fitted (colour) share of tumours in each band, by study. Bands run from the fastest (1) to the slowest. Fitted shares use each study's posterior location and the common sigma."
+fb <- tvdt_fitted_shares(fit)$bands
+fb_long <- rbind(
+  data.frame(id = fb$id, band = factor(fb$band), share = fb$observed, kind = "Observed"),
+  data.frame(id = fb$id, band = factor(fb$band), share = fb$fitted, kind = "Fitted")
+)
+fb_long$kind <- factor(fb_long$kind, levels = c("Observed", "Fitted"))
+ggplot(fb_long, aes(band, share, fill = kind)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  facet_wrap(~id, ncol = 4) +
+  scale_fill_manual(values = c(Observed = "grey60", Fitted = "#2166AC")) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Band", y = "Share of tumours", fill = NULL) +
+  theme_hcc(base_size = 9) +
+  theme(legend.position = "bottom", strip.text = element_text(size = 6.5))
+```
+
+```{r}
+#| label: own-sigma
+own_sigma <- function(id) {
+  f1 <- fit_tvdt(base_set[base_set$id == id, ], tau_fixed = 0.01)
+  f1$est[["sigma"]]
+}
+sig_villa <- own_sigma("villa_2016")
+sig_rich <- own_sigma("rich_2020_primary")
+fb_of <- function(id, col) fb[[col]][fb$id == id]
+shares_txt <- function(id, col) paste(sprintf("%.2f", fb_of(id, col)), collapse = "/")
+```
+
+One common $\sigma$ fits the studies with four bands poorly, because within-study
+spread differs between studies.
+Villa et al. (four quartile bands) report the shares
+`r shares_txt("villa_2016", "observed")` against fitted
+`r shares_txt("villa_2016", "fitted")`: the observed distribution is narrower
+than the common sigma (the study fitted alone gives sigma
+`r num(sig_villa, 2)`).
+The Rich primary cohort reports `r shares_txt("rich_2020_primary", "observed")`
+against fitted `r shares_txt("rich_2020_primary", "fitted")`: wider than the
+common sigma (sigma `r num(sig_rich, 2)` fitted alone), with more tumours in the
+slowest band and in the fastest band than the common distribution allows.
+The common sigma of `r num(sigma, 2)` is a compromise between these.
+uncertain: whether a study-specific sigma, which the data cannot separate from
+the study location in two-band studies, would change the types.
+
+## Debiasing {#sec-debias}
+
+Tumours observed in a study were detected over time, so faster-growing tumours
+are under-represented among those seen at a given moment.
+The correction has one exponent $\kappa$: the density of $T$ among observed
+tumours is proportional to the onset density times $T^{\kappa}$.
+$\kappa = 0$ means the observed distribution is the onset distribution;
+$\kappa = 1$ is full sojourn-proportional sampling.
+The onset density is the observed density times $T^{-\kappa}$, which for the
+lognormal lowers the location by $\kappa\sigma^2$.
+$\kappa$ is not identifiable from the TVDT data.
+
+**kappa_model.**
+The natural-history model has its own detection process, so it implies a
+$\kappa$: the value at which that process turns the onset mix into the observed
+mix.
+For a trial $\kappa$, the types are built from the fitted $(M, \sigma)$ with no
+shift; the deterministic screening engine runs one cohort per type (progression
+probabilities scaled by $\theta_k$, cohort size $\pi_k$, six-monthly ultrasound
+with full attendance); and the type shares among cases detected by ultrasound in
+BCLC stage 0 or A are taken.
+`kappa_model` minimises the Kullback-Leibler divergence from the fitted observed
+type shares (at $\kappa = 0$) to these detected shares over $[0, 1.5]$.
+inferred: study patients were under regular six-monthly ultrasound.
+uncertain: the studies' surveillance regimes are not the model's.
+
+```{r}
+#| label: kappa
+kap <- growth_kappa_model(M, sigma)
+kap_att <- growth_kappa_model(M, sigma, Pr_Att = 0.5)
+kap_m12 <- growth_kappa_model(M, sigma, m = 12)
+```
+
+The base $\kappa$ is the stored value `r num(kappa0, 3)`, the `kappa` of the base
+row of `growth_types_fit.csv`.
+It is the fixed point of the chain $\kappa \to$ growth types $\to$ fit of
+$p_0,\dots,p_D \to$ `kappa_model`: the value at which the exponent implied by
+the fitted model equals the exponent used to derive the growth types.
+The natural-history parameters are fitted given the growth types, which depend
+on $\kappa$, so `kappa_model` is not a function of the data alone; the stored value
+is found by iteration and kept.
+At the fitted natural-history parameters `kappa_model` is `r num(kap$kappa, 3)`,
+a residual of `r num(kap$kappa - kappa0, 3)` from the stored value
+(`r if (abs(kap$kappa - kappa0) <= 0.05) "within" else "outside"` the 0.05 that a
+test allows).
+`kappa_model` also depends on the surveillance assumption: with attendance 0.5
+it is `r num(kap_att$kappa, 3)`, and with a 12-month interval it is
+`r num(kap_m12$kappa, 3)`.
+The range `r num(min(kappa0, kap$kappa, kap_att$kappa, kap_m12$kappa), 2)` to
+`r num(max(kappa0, kap$kappa, kap_att$kappa, kap_m12$kappa), 2)` is therefore
+the range under the model's own detection process; the stored value is
+`r if (kappa0 < min(kap$kappa, kap_att$kappa, kap_m12$kappa)) "below" else "inside"` it
+(the residual above is for the base surveillance assumption).
+uncertain: the fixed point depends on the assumed surveillance regime and on
+the fitted natural-history parameters; $\kappa$ itself is not identified by the
+doubling-time data.
+
+```{r}
+#| label: fig-sweep
+#| fig-width: 7
+#| fig-height: 3.2
+#| fig-cap: "Incidence shares and mean stage-0 sojourn multiplier against kappa, at the base shift. The dashed line is the stored base kappa; the grey band spans the stored value, the recomputed kappa_model and its two surveillance sensitivities."
+kg <- seq(0, 1, by = 0.02)
+sw <- do.call(rbind, lapply(kg, function(k) {
+  g <- growth_types_from(M, sigma, "lognormal", kappa = k, shift = shift)
+  rbind(
+    data.frame(kappa = k, panel = "Incidence share",
+               series = c("Fast", "Int", "Slow"), y = g[c("Pi_Fast", "Pi_Int", "Pi_Slow")]),
+    data.frame(kappa = k, panel = "Sojourn multiplier", series = "Multiplier",
+               y = g[["sojourn_mult"]])
+  )
+}))
+kr <- range(kappa0, kap$kappa, kap_att$kappa, kap_m12$kappa)
+ggplot(sw, aes(kappa, y, colour = series)) +
+  annotate("rect", xmin = kr[1], xmax = kr[2], ymin = -Inf, ymax = Inf, fill = "grey88") +
+  geom_vline(xintercept = kappa0, linetype = "dashed") +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, scales = "free_y") +
+  scale_colour_manual(values = c(TYPE_COLS, Multiplier = "black"),
+                      breaks = c("Fast", "Int", "Slow")) +
+  labs(x = expression(kappa), y = NULL, colour = NULL) +
+  theme_hcc(base_size = 10) +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: kappa-grid
+at_k <- function(k) growth_types_from(M, sigma, "lognormal", kappa = k, shift = shift)
+kk <- c(0, kappa0, 1)
+sweep_tab <- data.frame(
+  kappa = num(kk, 3),
+  Pi_Fast = num(sapply(kk, function(k) at_k(k)[["Pi_Fast"]]), 3),
+  Pi_Int = num(sapply(kk, function(k) at_k(k)[["Pi_Int"]]), 3),
+  Pi_Slow = num(sapply(kk, function(k) at_k(k)[["Pi_Slow"]]), 3),
+  Sojourn_mult = num(sapply(kk, function(k) at_k(k)[["sojourn_mult"]]), 2)
+)
+knitr::kable(sweep_tab, row.names = FALSE, align = "rrrrr")
+```
+
+Between $\kappa = 0$ and $\kappa = 1$ the Slow share falls from
+`r sweep_tab$Pi_Slow[1]` to `r sweep_tab$Pi_Slow[3]` and the sojourn multiplier from
+`r sweep_tab$Sojourn_mult[1]` to `r sweep_tab$Sojourn_mult[3]`.
+uncertain: selection by treatment (aggressive tumours are less often imaged
+twice) and exclusion of stable tumours in some older studies bias the observed
+shares in opposite directions; neither is corrected.
+
+## Target population {#sec-target}
+
+The target is cirrhosis after cured hepatitis C.
+The base fit is to studies with a hepatitis C majority, so the observed
+distribution is moved to the target by multiplying its median by
+$\mathrm{shift}$ = `r num(shift, 3)`, the ratio of Rich's median TVDT in non-viral
+disease to that in viral disease in Rich's T1 (small-tumour) subgroup
+(`r RICH_T1[["nonviral"]]` / `r RICH_T1[["viral"]]` months), with $\sigma$ unchanged.
+inferred: cured hepatitis C grows like Rich's non-viral group.
+inferred: tumours enter the model at stage 0, so the T1 subgroup is the one that
+matches onset; the whole-cohort ratio
+(`r num(GROWTH_SHIFT_ALL, 3)`, V5) is the alternative.
+uncertain: the T1 medians rest on few tumours, and the slow tail rests on Rich.
+The shift is one study's univariate contrast; the non-viral group has
+`r row_n[["rich_2020_primary_nonviral"]]` tumours.
+
+```{r}
+#| label: shifted-check
+share_gt <- function(loc, s, sh = 1) 1 - pnorm((log(CUT_365) - loc - log(sh)) / s)
+nv <- studies[studies$id == "rich_2020_primary_nonviral", ]
+vi <- studies[studies$id == "rich_2020_primary_viral", ]
+# Literature values: Rich 2020 abstract, share with TVDT above 12 months
+RICH_ABSTRACT <- c(nonviral = 0.509, viral = 0.321)
+nv_tab1 <- nv$n3 / row_n[["rich_2020_primary_nonviral"]]
+vi_tab1 <- vi$n3 / row_n[["rich_2020_primary_viral"]]
+shifted_share <- share_gt(M, sigma, shift)
+med_shifted <- exp(M) * shift
+```
+
+*Check on the shifted observed distribution.*
+The shifted observed distribution puts `r pct(shifted_share)` of tumours above
+365 days; Rich's non-viral group has `r pct(RICH_ABSTRACT[["nonviral"]])`
+(abstract) and `r pct(nv_tab1)` (Table 1 counts).
+The check is that the share lies between 40% and 60%: it is
+`r if (shifted_share > 0.4 && shifted_share < 0.6) "met" else "not met"`.
+The shifted observed median is `r num(med_shifted, 2)` months (the pooled median
+of the hepatitis C studies, `r num(exp(M), 2)` months, times the shift), against
+Rich's non-viral median of `r nv$median` months.
+The check is not independent of the shift (it tests the spread and the location
+together) and is a check on the base's slow tail, not a validation.
+
+```{r}
+#| label: subset-check
+tq_row <- function(label, n, med_rep) {
+  q <- tvdt_two_band_lognormal(n, c(CUT_90, CUT_365))
+  data.frame(
+    Group = label,
+    Counts = paste(n, collapse = "/"),
+    Reported_median = if (is.na(med_rep)) "" else num(med_rep, 1),
+    Fitted_median = num(q[["median"]], 2),
+    Sigma = num(q[["sigma"]], 2),
+    Share_gt_365 = pct(n[3] / sum(n)),
+    stringsAsFactors = FALSE
+  )
+}
+prim <- studies[studies$id == "rich_2020_primary", ]
+subsets_tab <- rbind(
+  tq_row("Viral (hepatitis C and B)", c(vi$n1, vi$n2, vi$n3), vi$median),
+  tq_row("Non-viral", c(nv$n1, nv$n2, nv$n3), nv$median),
+  tq_row("Whole primary cohort", c(prim$n1, prim$n2 + prim$n3, prim$n4), prim$median)
+)
+q_v <- tvdt_two_band_lognormal(c(vi$n1, vi$n2, vi$n3), c(CUT_90, CUT_365))
+q_n <- tvdt_two_band_lognormal(c(nv$n1, nv$n2, nv$n3), c(CUT_90, CUT_365))
+```
+
+*Check of the shift against the subset counts.*
+For each subset, the exact two-quantile lognormal is the lognormal that matches
+the share below 90 days and the share below 365 days.
+
+```{r}
+#| label: tbl-subsets
+#| tbl-cap: "Two-quantile lognormals fitted to the band counts at 90 and 365 days (medians in months)."
+knitr::kable(subsets_tab, row.names = FALSE, align = "lrrrrr",
+             col.names = c("Group", "Counts", "Reported median", "Fitted median", "Sigma", "Above 365 d"))
+```
+
+The ratio of the fitted medians is `r num(q_n[["median"]] / q_v[["median"]], 2)`
+and the ratio of the reported medians is `r num(nv$median / vi$median, 2)`,
+against the base shift of `r num(shift, 2)` (T1 subgroup medians) and
+`r num(GROWTH_SHIFT_ALL, 2)` for the whole cohort.
+The spreads differ between the subsets (sigma `r num(q_v[["sigma"]], 2)` and
+`r num(q_n[["sigma"]], 2)`), while the base keeps one $\sigma$.
+uncertain: the Table 1 counts give above-365-day shares of
+`r pct(vi_tab1)` and `r pct(nv_tab1)`; the abstract prints
+`r pct(RICH_ABSTRACT[["viral"]])` and `r pct(RICH_ABSTRACT[["nonviral"]])`.
+The two sources are not reconciled.
+
+```{r}
+#| label: direct
+tg <- growth_types_from(log(q_n[["median"]]), q_n[["sigma"]], "lognormal",
+                        kappa = kappa0, shift = 1)
+direct_tab <- data.frame(
+  Target = c("Base (shifted hepatitis C fit)", "Non-viral subset read directly"),
+  Pi_Fast = num(c(base[["Pi_Fast"]], tg[["Pi_Fast"]]), 3),
+  Pi_Int = num(c(base[["Pi_Int"]], tg[["Pi_Int"]]), 3),
+  Pi_Slow = num(c(base[["Pi_Slow"]], tg[["Pi_Slow"]]), 3),
+  Theta_Fast = num(c(base[["Theta_Fast"]], tg[["Theta_Fast"]]), 3),
+  Theta_Slow = num(c(base[["Theta_Slow"]], tg[["Theta_Slow"]]), 3)
+)
+```
+
+As a comparison row only, reading the non-viral subset directly (its two-quantile
+lognormal, the base $\kappa$, no shift) gives a different spread of types from the base.
+It rests on n = `r row_n[["rich_2020_primary_nonviral"]]` tumours and is not used.
+
+```{r}
+#| label: tbl-direct
+#| tbl-cap: "Types of the base and of the non-viral subset read directly (comparison only, n = 60)."
+knitr::kable(direct_tab, row.names = FALSE, align = "lrrrrr")
+```
+
+## Types {#sec-types}
+
+```{r}
+#| label: tbl-types
+#| tbl-cap: "Base growth types and band-mean TVDT (months)."
+gb <- growth_types_from(M, sigma, "lognormal", kappa = kappa0, shift = shift)
+types_tab <- data.frame(
+  Type = c("Fast", "Int", "Slow"),
+  Band = c("TVDT < 3 months", "3 to 9 months", "TVDT > 9 months"),
+  Pi = num(gb[c("Pi_Fast", "Pi_Int", "Pi_Slow")], 4),
+  Theta = num(c(gb[["Theta_Fast"]], 1, gb[["Theta_Slow"]]), 4),
+  Band_mean_TVDT = num(gb[c("mT_Fast", "mT_Int", "mT_Slow")], 2)
+)
+stopifnot(abs(gb[["Pi_Fast"]] - base[["Pi_Fast"]]) < 1e-9)
+knitr::kable(types_tab, row.names = FALSE, align = "llrrr")
+```
+
+The base has Pi = `r num(base[["Pi_Fast"]], 4)`, `r num(base[["Pi_Int"]], 4)` and
+`r num(base[["Pi_Slow"]], 4)`, Theta_Fast = `r num(base[["Theta_Fast"]], 4)` and
+Theta_Slow = `r num(base[["Theta_Slow"]], 4)`, and a mean stage-0 sojourn
+multiplier of `r num(gb[["sojourn_mult"]], 2)`.
+They are the values the natural-history model reads through `growth_types()`.
+@fig-progression shows what they do to a baseline monthly progression
+probability $p$: a Fast tumour progresses with $1 - (1 - p)^{\theta}$ and
+$\theta > 1$, a Slow one with $\theta < 1$.
 
 ```{r}
 #| label: fig-progression
 #| fig-width: 6
 #| fig-height: 3.5
-#| fig-cap: "Progression probability of a growth type against the baseline monthly probability. Solid lines: midpoint (base); dashed lines: lognormal. The Int curve (theta = 1) is the identity. Legend entries give theta."
-th_mid <- growth_theta("midpoint")
-th_ln <- growth_theta("lognormal")
-curve_lab <- c(
-  Fast_ln = paste0("Fast, lognormal (", sprintf("%.2f", th_ln[["Fast"]]), ")"),
-  Fast_mid = paste0("Fast, midpoint (", sprintf("%.2f", th_mid[["Fast"]]), ")"),
-  Int = paste0("Int (", sprintf("%.2f", th_mid[["Int"]]), ")"),
-  Slow_mid = paste0("Slow, midpoint (", sprintf("%.2f", th_mid[["Slow"]]), ")"),
-  Slow_ln = paste0("Slow, lognormal (", sprintf("%.2f", th_ln[["Slow"]]), ")")
-)
-spec <- data.frame(
-  curve = names(curve_lab),
-  theta = c(th_ln[["Fast"]], th_mid[["Fast"]], th_mid[["Int"]],
-            th_mid[["Slow"]], th_ln[["Slow"]]),
-  band = c("Fast", "Fast", "Int", "Slow", "Slow"),
-  lty = c("dashed", "solid", "solid", "solid", "dashed")
-)
+#| fig-cap: "Progression probability of a growth type against the baseline monthly probability. The Int curve (theta = 1) is the identity; legend entries give theta."
+theta_v <- c(Fast = base[["Theta_Fast"]], Int = 1, Slow = base[["Theta_Slow"]])
+lab <- paste0(names(theta_v), " (", num(theta_v, 2), ")")
 p_grid <- seq(0, 0.2, length.out = 201)
-prog <- do.call(rbind, lapply(seq_len(nrow(spec)), function(i) {
-  data.frame(p = p_grid, y = 1 - (1 - p_grid)^spec$theta[i], curve = spec$curve[i])
+prog <- do.call(rbind, lapply(seq_along(theta_v), function(i) {
+  data.frame(p = p_grid, y = 1 - (1 - p_grid)^theta_v[[i]], type = lab[i])
 }))
-prog$curve <- factor(prog$curve, levels = names(curve_lab), labels = curve_lab)
-ggplot(prog, aes(p, y, colour = curve, linetype = curve)) +
+prog$type <- factor(prog$type, levels = lab)
+ggplot(prog, aes(p, y, colour = type)) +
   geom_line(linewidth = 0.8) +
-  scale_colour_manual(values = setNames(BAND_COLS[spec$band], curve_lab[spec$curve])) +
-  scale_linetype_manual(values = setNames(spec$lty, curve_lab[spec$curve])) +
+  scale_colour_manual(values = setNames(TYPE_COLS, lab)) +
   scale_x_continuous(limits = c(0, 0.2), expand = c(0.01, 0)) +
-  scale_y_continuous(limits = c(0, 0.7), breaks = seq(0, 0.7, 0.1)) +
-  labs(
-    x = "Baseline monthly probability p",
-    y = expression(1 - (1 - p)^theta),
-    colour = NULL, linetype = NULL
-  ) +
-  theme_hcc(base_size = 10) +
-  theme(legend.key.width = grid::unit(1.8, "lines"))
+  labs(x = "Baseline monthly probability p", y = expression(1 - (1 - p)^theta),
+       colour = NULL) +
+  theme_hcc(base_size = 10)
 ```
 
-The lognormal fit is $\mu = `r sprintf("%.4f", LN_MU)`$ and
-$\sigma = `r sprintf("%.4f", LN_SIGMA)`$.
-The band-conditional median TVDTs (months) are:
+```{r}
+#| label: sojourn
+p2 <- p2_base_params()
+soj <- nh_sojourn(p2$p_0, c(Fast = p2$Theta_Fast, Int = 1, Slow = p2$Theta_Slow),
+                  unlist(p2[TYPE_PI_NAMES]))
+```
+
+The stage-0 mean sojourn follows from the progression probability $p_0$ of the
+natural-history parameters (`r num(p2$p_0, 4)`): `r num(soj[1, "Fast"], 1)`
+months for Fast, `r num(soj[1, "Int"], 1)` for Int, `r num(soj[1, "Slow"], 1)` for
+Slow, and `r num(soj[1, "Mixture"], 1)` for the mixture over the types.
+The stage-0 sojourn penalty in the natural-history fit is centred at
+`r P2_NATHANI_CENTRE` months (log-scale SD `r P2_NATHANI_SD`).
+That centre comes from a different study set than the one the growth types are
+fitted to, and is not changed to match it.
+This is a known inconsistency.
+
+## Options for the base and how each is derived {#sec-options}
+
+Four ways to obtain the growth types are compared.
+Each is computed below from the study data, not typed.
 
 ```{r}
-#| label: ln-medians
-knitr::kable(
-  data.frame(Band = names(LN_MEDIANS), Median_months = round(LN_MEDIANS, 3)),
-  row.names = FALSE
+#| label: options
+cal_tg <- utils::read.csv(here::here("papers", "stochastic", "literature",
+                                     "calibration_targets.csv"))
+o1_rows <- cal_tg[match(c("NAT21-rapid", "NAT21-inter", "NAT21-indolent"), cal_tg$target_id), ]
+o1_counts <- setNames(o1_rows$n, c("Fast", "Int", "Slow"))
+o1_n_total <- o1_rows$denominator[1]
+stopifnot(all(o1_rows$denominator == o1_n_total), sum(o1_counts) == o1_n_total)
+o1_pi <- unname(o1_counts / o1_n_total)
+mid <- c(2, 6, 12) # class midpoints (months) of TVDT < 3, 3-9, > 9
+o1_theta <- c(mid[2] / mid[1], mid[2] / mid[3])
+o1_soj <- sum(o1_pi / c(mid[2] / mid[1], 1, mid[2] / mid[3]))
+v5 <- gt[gt$variant == "V5", ]
+g_o2 <- growth_types_from(M, sigma, "lognormal", kappa = kappa0, shift = v5$shift)
+g_o3 <- growth_types_from(M, sigma, "lognormal", kappa = kappa0, shift = shift)
+nv_ct <- c(nv$n1, nv$n2, nv$n3)
+q_o4 <- tvdt_two_band_lognormal(nv_ct, c(CUT_90, CUT_365))
+M4 <- log(q_o4[["median"]])
+s4 <- q_o4[["sigma"]]
+g_o4 <- growth_types_from(M4, s4, "lognormal", kappa = kappa0, shift = 1)
+onset_med <- function(loc, s, sh) exp(loc + log(sh) - kappa0 * s^2)
+in_range <- function(x) if (x >= 0.4 && x <= 0.6) "yes" else "no"
+opt <- data.frame(
+  Option = c("O1 pooled class counts", "O2 fit, whole-cohort ratio (V5)",
+             "O3 fit, T1 ratio (base)", "O4 Rich non-viral subgroup"),
+  Obs_median = c(NA, exp(M) * v5$shift, exp(M) * shift, q_o4[["median"]]),
+  Onset_median = c(NA, onset_med(M, sigma, v5$shift), onset_med(M, sigma, shift),
+                   onset_med(M4, s4, 1)),
+  Above_365 = c(NA, share_gt(M, sigma, v5$shift), share_gt(M, sigma, shift),
+                share_gt(M4, s4)),
+  Pi_Fast = c(o1_pi[1], g_o2[["Pi_Fast"]], g_o3[["Pi_Fast"]], g_o4[["Pi_Fast"]]),
+  Pi_Int = c(o1_pi[2], g_o2[["Pi_Int"]], g_o3[["Pi_Int"]], g_o4[["Pi_Int"]]),
+  Pi_Slow = c(o1_pi[3], g_o2[["Pi_Slow"]], g_o3[["Pi_Slow"]], g_o4[["Pi_Slow"]]),
+  Theta_Fast = c(o1_theta[1], g_o2[["Theta_Fast"]], g_o3[["Theta_Fast"]], g_o4[["Theta_Fast"]]),
+  Theta_Slow = c(o1_theta[2], g_o2[["Theta_Slow"]], g_o3[["Theta_Slow"]], g_o4[["Theta_Slow"]]),
+  Soj = c(o1_soj, g_o2[["sojourn_mult"]], g_o3[["sojourn_mult"]], g_o4[["sojourn_mult"]])
 )
-```
-
-@fig-ln-density shows the fitted lognormal density with the three bands shaded.
-The markers below it compare the band summaries used for $\theta_k$.
-
-```{r}
-#| label: fig-ln-density
-#| fig-width: 6
-#| fig-height: 4
-#| fig-cap: !expr 'paste0("Fitted lognormal TVDT density (months) with the Fast, Int and Slow bands shaded. The curve is exactly identified by the two outer band shares, so the agreement between the shaded areas and the reported shares holds by construction and is not a test of fit. The mode (", sprintf("%.2f", ln_mode), " months) is not constrained by data. Marker rows below the curve: band-conditional medians of the lognormal (open circles), band midpoints used by the base (filled circles), and the pooled TVDT (black point) with the range of study-level means (segment).")'
-stopifnot(all(abs(
-  diff(c(0, plnorm(c(CUT_LO, CUT_HI), LN_MU, LN_SIGMA), 1)) - PI_OBS
-) < 1e-8))
-edges <- c(0, CUT_LO, CUT_HI, X_MAX)
-dens <- do.call(rbind, lapply(1:3, function(i) {
-  x <- c(seq(edges[i], edges[i] + 1, length.out = 200)[-200],
-         seq(edges[i] + 1, edges[i + 1], length.out = 300))
-  x <- sort(unique(pmax(pmin(x, edges[i + 1]), 1e-4)))
-  data.frame(x = x, y = dlnorm(x, LN_MU, LN_SIGMA), band = names(BAND_COLS)[i])
-}))
-dens$band <- factor(dens$band, levels = names(BAND_COLS))
-peak <- dlnorm(ln_mode, LN_MU, LN_SIGMA)
-row_y <- -peak * c(pooled = 0.45, mid = 0.30, med = 0.15)
-band_x <- c(Fast = 0.15, Int = 3.4, Slow = 12)
-band_y <- peak * c(Fast = 1.17, Int = 0.62, Slow = 0.42)
-labs_df <- data.frame(
-  x = band_x, y = band_y, band = names(band_x),
-  lab = c(
-    paste0("Fast\nn = ", BAND_N[["Fast"]], "\n", pct(PI_OBS[["Fast"]])),
-    paste0("Int\nn = ", BAND_N[["Int"]], ", ", pct(PI_OBS[["Int"]])),
-    paste0("Slow: n = ", BAND_N[["Slow"]], ", ", pct(PI_OBS[["Slow"]]),
-           "\n(incl. tail beyond ", X_MAX, " months)")
+stopifnot(abs(g_o3[["Pi_Fast"]] - base[["Pi_Fast"]]) < 1e-9,
+          abs(g_o2[["Pi_Fast"]] - v5$Pi_Fast) < 1e-9)
+nd <- "not defined"
+steps <- data.frame(
+  Option = opt$Option,
+  Data = c(
+    paste0("pooled over the Nathani 2021 studies, ", o1_n_total, " tumours"),
+    paste0(fit$n_studies, " studies, ", fit$n_tumours, " tumours"),
+    paste0(fit$n_studies, " studies, ", fit$n_tumours, " tumours"),
+    paste0("1 cohort, ", sum(nv_ct), " tumours")
+  ),
+  Steps = c(
+    paste0("Pi = pooled observed shares ", paste(num(o1_pi, 3), collapse = " / "),
+           "; Theta = Int midpoint / class midpoint = ", mid[2], "/", mid[1], " and ",
+           mid[2], "/", mid[3], "; no length-bias or aetiology step"),
+    paste0("lognormal fit (M = ", num(M, 3), ", sigma = ", num(sigma, 3),
+           "); mu_on = M + log(shift) - kappa sigma^2 = ", num(M, 3), " + log(",
+           num(v5$shift, 3), ") - ", num(kappa0, 3), " x ", num(sigma, 3), "^2 = ",
+           num(M + log(v5$shift) - kappa0 * sigma^2, 3), "; cut at 3 and 9 months"),
+    paste0("lognormal fit (M = ", num(M, 3), ", sigma = ", num(sigma, 3),
+           "); mu_on = M + log(shift) - kappa sigma^2 = ", num(M, 3), " + log(",
+           num(shift, 3), ") - ", num(kappa0, 3), " x ", num(sigma, 3), "^2 = ",
+           num(M + log(shift) - kappa0 * sigma^2, 3), "; cut at 3 and 9 months"),
+    paste0("two-quantile lognormal from the counts ", paste(nv_ct, collapse = "/"),
+           " at 90 and 365 days (M = ", num(M4, 3), ", sigma = ", num(s4, 3),
+           "); mu_on = M - kappa sigma^2 = ", num(M4 - kappa0 * s4^2, 3),
+           "; cut at 3 and 9 months")
   )
 )
-mk <- data.frame(
-  x = c(LN_MEDIANS, MIDPOINTS), band = rep(names(BAND_COLS), 2),
-  y = rep(row_y[c("med", "mid")], each = 3),
-  kind = rep(c("med", "mid"), each = 3)
-)
-ggplot() +
-  geom_area(data = dens, aes(x, y, fill = band), colour = "grey20",
-            linewidth = 0.3) +
-  geom_vline(xintercept = c(CUT_LO, CUT_HI), linetype = "dashed") +
-  geom_text(data = labs_df, aes(x, y, label = lab), hjust = 0, size = 3.3,
-            family = "serif", lineheight = 0.9) +
-  annotate("text", x = X_MAX, y = peak * 0.2, hjust = 1, size = 3.3,
-           family = "serif",
-           label = paste0(pct(ln_tail), " of mass lies\nbeyond ", X_MAX,
-                          " months")) +
-  geom_point(data = subset(mk, kind == "med"), aes(x, y, colour = band),
-             shape = 1, size = 3, stroke = 1) +
-  geom_point(data = subset(mk, kind == "mid"), aes(x, y, colour = band),
-             shape = 16, size = 3) +
-  annotate("segment", x = STUDY_MEAN_RANGE[1], xend = STUDY_MEAN_RANGE[2],
-           y = row_y[["pooled"]], yend = row_y[["pooled"]]) +
-  annotate("point", x = POOLED_TVDT, y = row_y[["pooled"]], size = 3) +
-  scale_fill_manual(values = BAND_COLS) +
-  scale_colour_manual(values = BAND_COLS) +
-  scale_x_continuous(breaks = c(0, CUT_LO, CUT_HI, 12, 20, X_MAX),
-                     limits = c(0, X_MAX), expand = c(0.01, 0)) +
-  scale_y_continuous(
-    expand = expansion(mult = c(0.02, 0.12)),
-    breaks = c(row_y, pretty(c(0, peak), n = 3)),
-    labels = c("Pooled (range of\nstudy means)", "Midpoints (base)",
-               "Lognormal medians", pretty(c(0, peak), n = 3))
-  ) +
-  labs(x = "TVDT (months)", y = "Density") +
-  theme_hcc(base_size = 10) +
-  theme(legend.position = "none", panel.grid.minor = element_blank())
 ```
-
-## Variants
-
-Length bias: the debiasing assumes sojourn-proportional sampling, so that the
-debiased shares are $\pi_k \propto \pi_{\mathrm{obs},k}\,\theta_k$ (sojourn
-proportional to $1/\theta_k$).
-This is an assumption, not Nathani's correction.
-uncertain: Nathani describe selection by treatment (aggressive tumours are less
-often imaged twice), and some older studies exclude stable tumours, which biases
-the other way; neither effect is quantified.
-The base therefore uses the observed shares.
-The sensitivity grid crosses {lognormal, midpoint} with {debiased, observed}.
-The base is `midpoint observed`: the lognormal spread is inflated by
-between-study heterogeneity, and full length-bias correction over-corrects, so
-both are kept as sensitivity variants only.
 
 ```{r}
-#| label: variants
-show <- tab
-show[-1] <- lapply(show[-1], function(x) round(x, 4))
-knitr::kable(show, row.names = FALSE)
+#| label: tbl-options-derivation
+#| tbl-cap: "Data and derivation of each option (kappa is the stored base value; mu_on is the log onset median in months)."
+knitr::kable(steps, row.names = FALSE, align = "lll")
 ```
 
-@fig-pi-variants shows the shares and growth multipliers of each variant.
+```{r}
+#| label: tbl-options-results
+#| tbl-cap: "Results of each option: observed median after the shift and onset median (months), share of the observed distribution above 365 days, types and sojourn multiplier."
+fmt <- function(x, f) ifelse(is.na(x), nd, f(x))
+res_tab <- data.frame(
+  Option = opt$Option,
+  Observed_median = fmt(opt$Obs_median, num),
+  Onset_median = fmt(opt$Onset_median, num),
+  Above_365_d = fmt(opt$Above_365, pct),
+  Pi_Fast = num(opt$Pi_Fast, 3), Pi_Int = num(opt$Pi_Int, 3), Pi_Slow = num(opt$Pi_Slow, 3),
+  Theta_Fast = num(opt$Theta_Fast, 3), Theta_Slow = num(opt$Theta_Slow, 3),
+  Sojourn_mult = num(opt$Soj, 2)
+)
+knitr::kable(res_tab, row.names = FALSE, align = "lrrrrrrrrr")
+```
+
+Rich's non-viral group has a median of `r nv$median` months and
+`r pct(nv_tab1)` (Table 1 counts) to `r pct(RICH_ABSTRACT[["nonviral"]])`
+(abstract) of tumours above 365 days.
+The share above 365 days falls in 40-60% for O2: `r in_range(opt$Above_365[2])`,
+O3: `r in_range(opt$Above_365[3])` and O4: `r in_range(opt$Above_365[4])`;
+O1 has no distribution.
+
+**O1.** The pooled class shares of the studies are used as they are, with
+multipliers from class midpoints.
+There is no correction for length bias or for aetiology, so the shares describe
+detected tumours in a mostly hepatitis C population.
+
+**O2.** The multi-study fit with the whole-cohort ratio
+`r num(v5$shift, 3)`.
+The ratio is applied to the pooled median of `r num(exp(M), 2)` months, which is
+below Rich's own viral median of `r vi$median` months, so the shifted median is
+`r num(opt$Obs_median[2], 1)` months and `r pct(opt$Above_365[2])` of tumours lie
+above 365 days.
+
+**O3 (base).** The same fit with the T1 ratio `r num(shift, 3)`; it differs from O2 only
+in the shift.
+The shifted median is `r num(opt$Obs_median[3], 1)` months and
+`r pct(opt$Above_365[3])` lie above 365 days.
+
+**O4.** Location and spread both come from `r sum(nv_ct)` tumours of one cohort.
+Its sigma `r num(s4, 2)` is wider than the pooled `r num(sigma, 2)`, so there are more
+tumours in both tails and Theta_Slow is smaller (`r num(opt$Theta_Slow[4], 3)` against
+`r num(opt$Theta_Slow[3], 3)`).
+
+```{r}
+#| label: fig-options
+#| fig-width: 6.5
+#| fig-height: 3.5
+#| fig-cap: "Incidence shares of the three growth types under each option."
+pi_long <- data.frame(
+  option = factor(rep(substr(opt$Option, 1, 2), 3), levels = substr(opt$Option, 1, 2)),
+  type = factor(rep(c("Fast", "Int", "Slow"), each = 4), levels = c("Fast", "Int", "Slow")),
+  pi = c(opt$Pi_Fast, opt$Pi_Int, opt$Pi_Slow)
+)
+ggplot(pi_long, aes(option, pi, fill = type)) +
+  geom_col(position = "dodge") +
+  scale_fill_manual(values = TYPE_COLS) +
+  labs(x = NULL, y = "Incidence share", fill = NULL) +
+  theme_hcc(base_size = 10)
+```
+
+**Base.** O3 is the base.
+inferred: tumours enter the model at stage 0, so the T1 (small-tumour) subgroup is
+the one that matches onset; the shifted median of `r num(opt$Obs_median[3], 1)` months
+is close to Rich's non-viral `r nv$median` months and the share above 365 days is in
+the range of Rich's non-viral group.
+uncertain: the T1 medians rest on few tumours; the slow tail rests on Rich.
+
+## Variants {#sec-variants}
+
+```{r}
+#| label: tbl-variants
+#| tbl-cap: "Base and sensitivity rows of growth_types_fit.csv."
+vdef <- c(
+  base = "Hepatitis C majority set, stored kappa, shift from the Rich T1 subgroup medians",
+  V1 = "kappa = 0 (observed distribution is the onset distribution)",
+  V2 = "kappa = 1 (full sojourn-proportional sampling)",
+  V3 = "no shift (the observed hepatitis C distribution)",
+  V4 = "shift from the indolent shares of Rich's groups at the fitted sigma",
+  V5 = "shift from the median ratio of Rich's whole primary cohort",
+  V6 = "base set without the Rich primary row",
+  V7 = "band counts only (no median term)",
+  V8 = "gamma family on the growth rate 1/TVDT",
+  V9 = "all included rows with hepatitis B share as covariate, predicted at 0",
+  V10 = "Western rows of the base set only",
+  V11 = "base set with the Rich primary row replaced by its viral subset",
+  validation_no_rich = "base set without the three Rich rows, observed distribution (validation)"
+)
+stopifnot(setequal(names(vdef), gt$variant))
+vt <- data.frame(
+  Variant = gt$variant,
+  Definition = vdef[gt$variant],
+  n_studies = gt$n_studies,
+  n_tumours = gt$n_tumours,
+  kappa = num(gt$kappa, 3),
+  Shift = num(gt$shift, 2),
+  Pi_Fast = num(gt$Pi_Fast, 3),
+  Pi_Int = num(gt$Pi_Int, 3),
+  Pi_Slow = num(gt$Pi_Slow, 3),
+  Th_Fast = num(gt$Theta_Fast, 2),
+  Th_Slow = num(gt$Theta_Slow, 2),
+  Soj_mult = num(gt$sojourn_mult, 2)
+)
+knitr::kable(vt, row.names = FALSE, align = "llrrrrrrrrrr")
+```
+
+```{r}
+#| label: v9
+inc <- with_cuts[with_cuts$include, ]
+n_hbv <- sum(!is.na(inc$hbv))
+n_hbv_base <- sum(!is.na(inc$hbv) & inc$hcv_majority)
+v9 <- gt[gt$variant == "V9", ]
+```
+
+V9 comes with a caveat: only `r n_hbv` of the `r nrow(inc)` included rows report a
+hepatitis B share, and only `r n_hbv_base` of those are in the hepatitis C
+majority set, so that fit is mostly non-hepatitis-C studies and its location
+(a median of `r num(exp(v9$loc), 2)` months at zero hepatitis B) is not comparable
+with the base.
+The gamma row (V8) reports `loc` and `sigma` as the log rate parameter and the
+shape.
+The sojourn multiplier ranges from `r num(min(gt$sojourn_mult[gt$variant %in% paste0("V", 1:11)]), 2)`
+to `r num(max(gt$sojourn_mult[gt$variant %in% paste0("V", 1:11)]), 2)` across V1 to V11,
+against `r num(bs$sojourn_mult, 2)` for the base.
+Growth-type uncertainty is carried by these variants and is not sampled in the
+natural-history bootstrap.
 
 ```{r}
 #| label: fig-pi-variants
-#| fig-width: 6
-#| fig-height: 3.2
-#| fig-cap: "Incidence shares Pi of the Fast, Int and Slow growth types for each variant. The base variant has the heavier outline. The numbers to the right of each bar are Theta_Fast and Theta_Slow."
-long <- do.call(rbind, lapply(names(BAND_COLS), function(b) {
-  data.frame(name = var_name, band = b, share = tab[[paste0("Pi_", b)]])
+#| fig-width: 7
+#| fig-height: 4.2
+#| fig-cap: "Incidence shares of the Fast, Int and Slow types for the base and each variant (validation row excluded). The base has the heavier outline. Numbers to the right are Theta_Fast and Theta_Slow."
+gv <- gt[gt$variant != "validation_no_rich", ]
+vlev <- gv$variant
+long <- do.call(rbind, lapply(names(TYPE_COLS), function(b) {
+  data.frame(name = gv$variant, band = b, share = gv[[paste0("Pi_", b)]])
 }))
 long$name <- factor(long$name, levels = rev(vlev))
-long <- long[order(long$name, match(long$band, names(BAND_COLS))), ]
-long$band <- factor(long$band, levels = rev(names(BAND_COLS)))
+long <- long[order(long$name, match(long$band, names(TYPE_COLS))), ]
+long$band <- factor(long$band, levels = rev(names(TYPE_COLS)))
 long$right <- ave(long$share, long$name, FUN = cumsum)
 long$mid <- long$right - long$share / 2
-long$lab <- ifelse(long$share >= 0.06, pct(long$share), "")
+long$lab <- ifelse(long$share >= 0.06, pct(long$share, 0), "")
 long$txt <- ifelse(long$band == "Int", "black", "white")
-long$is_base <- grepl("(base)", long$name, fixed = TRUE)
+long$is_base <- long$name == "base"
 theta_txt <- data.frame(
-  name = factor(var_name, levels = rev(vlev)),
-  lab = paste0("Fast ", sprintf("%.2f", tab$Theta_Fast), "\nSlow ",
-               sprintf("%.2f", tab$Theta_Slow))
+  name = factor(gv$variant, levels = rev(vlev)),
+  lab = paste0(num(gv$Theta_Fast, 2), " / ", num(gv$Theta_Slow, 2))
 )
 ggplot(long, aes(share, name)) +
-  geom_col(aes(fill = band, colour = is_base, linewidth = is_base),
-           width = 0.7) +
-  geom_text(aes(x = mid, label = lab), size = 3,
-            family = "serif", colour = long$txt) +
-  geom_text(data = theta_txt, aes(x = 1.02, y = name, label = lab),
-            hjust = 0, size = 3, family = "serif", lineheight = 0.9,
-            inherit.aes = FALSE) +
-  annotate("text", x = 1.02, y = length(vlev) + 0.65, label = "Theta",
-           hjust = 0, size = 3, family = "serif", fontface = "bold") +
-  scale_fill_manual(values = BAND_COLS, breaks = names(BAND_COLS)) +
-  scale_colour_manual(values = c(`TRUE` = "black", `FALSE` = "grey30"),
-                      guide = "none") +
-  scale_linewidth_manual(values = c(`TRUE` = 1.2, `FALSE` = 0.3),
-                         guide = "none") +
-  scale_x_continuous(labels = scales::percent, breaks = seq(0, 1, 0.25),
-                     expand = c(0, 0)) +
+  geom_col(aes(fill = band, colour = is_base, linewidth = is_base), width = 0.7) +
+  geom_text(aes(x = mid, label = lab), size = 2.8, family = "serif", colour = long$txt) +
+  geom_text(data = theta_txt, aes(x = 1.02, y = name, label = lab), hjust = 0, size = 2.8,
+            family = "serif", inherit.aes = FALSE) +
+  scale_fill_manual(values = TYPE_COLS, breaks = names(TYPE_COLS)) +
+  scale_colour_manual(values = c(`TRUE` = "black", `FALSE` = "grey30"), guide = "none") +
+  scale_linewidth_manual(values = c(`TRUE` = 1.2, `FALSE` = 0.3), guide = "none") +
+  scale_x_continuous(labels = scales::percent, breaks = seq(0, 1, 0.25), expand = c(0, 0)) +
   coord_cartesian(xlim = c(0, 1), clip = "off") +
   labs(x = "Share of incidence", y = NULL, fill = NULL) +
   theme_hcc(base_size = 10) +
-  theme(legend.position = "bottom", plot.margin = margin(14, 70, 5, 5))
+  theme(legend.position = "bottom", plot.margin = margin(5, 55, 5, 5))
 ```
-
-The base values are Pi = `r sprintf("%.4f", base[["Pi_Fast"]])`,
-`r sprintf("%.4f", base[["Pi_Int"]])` and `r sprintf("%.4f", base[["Pi_Slow"]])`,
-with Theta_Fast = `r base[["Theta_Fast"]]` and Theta_Slow = `r base[["Theta_Slow"]]`.
-`Sojourn_mult` is the mean stage-0 sojourn multiplier $E[1/\theta_k]$ under Pi.
-
-@fig-sojourn-mult shows `Sojourn_mult` for each variant.
 
 ```{r}
 #| label: fig-sojourn-mult
 #| fig-width: 6
-#| fig-height: 3
-#| fig-cap: "Mean stage-0 sojourn multiplier E[1/theta] under Pi for each variant. A value of 1 means no change from a single growth type; below 1 the mean sojourn is shorter, above 1 longer. Filled points: midpoint; open points: lognormal. The base is labelled."
-soj <- data.frame(
-  name = factor(var_name, levels = rev(vlev)),
-  value = tab$Sojourn_mult,
-  filled = grepl("^midpoint", var_name)
-)
-ggplot(soj, aes(value, name)) +
+#| fig-height: 3.6
+#| fig-cap: "Mean stage-0 sojourn multiplier, the sum over types of pi/theta, for the base and each variant. A value of 1 means no change from a single growth type."
+soj_df <- data.frame(name = factor(gv$variant, levels = rev(vlev)), value = gv$sojourn_mult)
+ggplot(soj_df, aes(value, name)) +
   geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
   geom_segment(aes(x = 1, xend = value, yend = name), colour = "grey20") +
-  geom_point(aes(shape = filled), size = 3.5, stroke = 1, colour = "grey10") +
-  geom_text(aes(label = sprintf("%.2f", value),
-                hjust = ifelse(value >= 1, -0.6, 1.6)),
-            size = 3, family = "serif") +
-  annotate("text", x = 1.02, y = length(vlev) + 0.55, label = "no change",
-           size = 3, family = "serif", hjust = 0) +
-  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), guide = "none") +
+  geom_point(size = 3, colour = "grey10") +
+  geom_text(aes(label = num(value, 2), hjust = ifelse(value >= 1, -0.6, 1.6)), size = 3,
+            family = "serif") +
   scale_x_continuous(expand = c(0, 0)) +
-  scale_y_discrete(expand = expansion(add = c(0.6, 0.9))) +
-  coord_cartesian(xlim = c(0, max(soj$value) * 1.15), clip = "off") +
+  coord_cartesian(xlim = c(0, max(soj_df$value) * 1.15), clip = "off") +
   labs(x = "Mean stage-0 sojourn multiplier", y = NULL) +
-  theme_hcc(base_size = 10) +
-  theme(plot.margin = margin(14, 8, 5, 5))
+  theme_hcc(base_size = 10)
 ```
 
-## Lognormal versus the pooled mean
+## Validation {#sec-validation}
+
+To test the method on data it has not seen, the model is fitted without the three
+Rich rows (primary, UCSF and Birmingham) and its predictions are compared with
+Rich's viral subgroup, the UCSF cohort and the Birmingham cohort.
+The prediction is for the observed distribution (no shift, no length-bias
+correction), as those cohorts are observed.
 
 ```{r}
-#| label: ln-vs-pooled
-ln_median <- exp(LN_MU)
-ln_mean <- exp(LN_MU + LN_SIGMA^2 / 2)
+#| label: validation
+fv <- fit_tvdt(base_set[!base_set$id %in% c("rich_2020_primary", "rich_2020_ucsf",
+                                            "rich_2020_birmingham"), ])
+Mv <- fv$est[[1]]
+tau_v <- fv$est[[2]]
+sig_v <- fv$est[[3]]
+se_m <- sqrt(solve(fv$hessian)[1, 1])
+sd_pred <- sqrt(tau_v^2 + se_m^2)
+pi_lo <- exp(Mv - 1.96 * sd_pred)
+pi_hi <- exp(Mv + 1.96 * sd_pred)
+pred_bands <- function(loc, s) diff(c(0, pnorm((log(c(CUT_90, CUT_365)) - loc) / s), 1))
+p_loc <- pred_bands(Mv, sig_v)
+p_marg <- pred_bands(Mv, sqrt(sig_v^2 + tau_v^2))
+p_lo <- pred_bands(Mv - 1.96 * sd_pred, sig_v)
+p_hi <- pred_bands(Mv + 1.96 * sd_pred, sig_v)
+obs_of <- function(id) {
+  r <- studies[studies$id == id, ]
+  n <- c(r$n1, r$n2, r$n3)
+  list(share = n / sum(n), median = r$median, n = n)
+}
+ob <- list(
+  "Rich viral subgroup" = obs_of("rich_2020_primary_viral"),
+  "UCSF" = obs_of("rich_2020_ucsf"),
+  "Birmingham" = obs_of("rich_2020_birmingham")
+)
+inside <- function(m) if (m >= pi_lo && m <= pi_hi) "inside" else "outside"
+share_b <- sapply(ob, function(o) o$share[3])
+base_unshifted_gt <- share_gt(M, sigma)
 ```
 
-The fitted lognormal has median `r sprintf("%.2f", ln_median)` and mean
-`r sprintf("%.2f", ln_mean)` months, against a pooled TVDT of
-`r sprintf("%.2f", POOLED_TVDT)` months.
-The pooled figure is a mean of study-level means and medians, not a
-patient-level mean or median, so a mismatch with the fitted distribution is
-expected and is not corrected here.
+```{r}
+#| label: tbl-validation
+#| tbl-cap: "Fit without the Rich rows: predicted against observed share of tumours above 365 days and median TVDT (months)."
+vt2 <- data.frame(
+  Target = c("Prediction at the pooled location", "Prediction, interval ends",
+             "Prediction, marginal over a further study", names(ob)),
+  Counts = c("", "", "", sapply(ob, function(o) paste(o$n, collapse = "/"))),
+  Share_gt_365 = c(pct(p_loc[3]), paste0(pct(p_lo[3]), " to ", pct(p_hi[3])),
+                   pct(p_marg[3]), pct(share_b)),
+  Median = c(num(exp(Mv), 2), paste0(num(pi_lo, 2), " to ", num(pi_hi, 2)), "",
+             sapply(ob, function(o) num(o$median, 2)))
+)
+knitr::kable(vt2, row.names = FALSE, align = "llrr")
+```
 
-uncertain: whether the lognormal shape is appropriate in the tails; only the two
-outer band shares constrain it, so the fit has no free check.
+The fit without the Rich rows uses `r fv$n_studies` studies and
+`r fv$n_tumours` tumours: median `r num(exp(Mv), 2)` months, tau `r num(tau_v, 2)`,
+sigma `r num(sig_v, 2)`.
+The 95% predictive interval for the median of a further study, from tau and the
+standard error of $M$ (`r num(se_m, 2)`), is `r num(pi_lo, 2)` to
+`r num(pi_hi, 2)` months.
+Observed medians against that interval: UCSF `r num(ob$UCSF$median, 2)`
+(`r inside(ob$UCSF$median)`), Birmingham `r num(ob$Birmingham$median, 2)`
+(`r inside(ob$Birmingham$median)`), Rich viral `r num(ob[[1]]$median, 2)`
+(`r inside(ob[[1]]$median)`).
+
+```{r}
+#| label: fig-validation
+#| fig-width: 6.5
+#| fig-height: 2.8
+#| fig-cap: "Share of tumours above 365 days: prediction from the fit without the Rich rows (point at the pooled location, bar between the interval ends of the location) and observed shares."
+vp <- data.frame(
+  label = factor(c("Prediction", names(ob)), levels = rev(c("Prediction", names(ob)))),
+  y = c(p_loc[3], share_b), lo = c(p_lo[3], rep(NA, 3)), hi = c(p_hi[3], rep(NA, 3)),
+  kind = c("Predicted", rep("Observed", 3))
+)
+ggplot(vp, aes(y, label, colour = kind)) +
+  geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, na.rm = TRUE, orientation = "y") +
+  geom_point(size = 3) +
+  scale_colour_manual(values = c(Predicted = "#2166AC", Observed = "black")) +
+  scale_x_continuous(labels = scales::percent, limits = c(0, NA)) +
+  labs(x = "Share of tumours with TVDT above 365 days", y = NULL, colour = NULL) +
+  theme_hcc(base_size = 10) +
+  theme(legend.position = "bottom")
+```
+
+The slow tail is under-predicted.
+The prediction is `r pct(p_loc[3])` above 365 days at the pooled location and
+`r pct(p_marg[3])` marginally over a further study, against `r pct(share_b[[1]])`
+for Rich's viral group (the abstract prints `r pct(RICH_ABSTRACT[["viral"]])`),
+`r pct(share_b[["UCSF"]])` for UCSF and `r pct(share_b[["Birmingham"]])` for
+Birmingham.
+The observed shares of Rich's viral group and Birmingham are reached only at the
+upper end of the interval of the location (`r pct(p_hi[3])`), which is wide
+because only `r fv$n_studies` studies inform it; the medians, by contrast, are
+inside the predictive interval.
+The fit without the Rich rows has sigma `r num(sig_v, 2)` against
+`r num(sigma, 2)` for the base: the slow tail of the base rests on the Rich
+primary cohort, and the other studies alone would not produce it.
+For the base fit without the shift, the share above 365 days is
+`r pct(base_unshifted_gt)`.
+
+## Limitations {#sec-limits}
+
+- **Growth slows with size.**
+  Rich et al. report median TVDT of 6.1, 7.2 and 13.6 months for tumours of
+  1-2, 2-5 and above 5 cm, while the engine has one $\theta$ per type, fixed at
+  onset.
+- **Cured hepatitis C.**
+  The shift to the target population is one contrast, with
+  `r row_n[["rich_2020_primary_nonviral"]]` non-viral tumours, and assumes cured hepatitis C grows like
+  non-viral disease (@sec-target); the T1 medians rest on few tumours.
+- **The slow tail is at the limit of measurement.**
+  Slow tumours need long follow-up and depend on the scan interval: Rich et al.
+  report a median TVDT of indolent tumours of 1733 days when scans were 1 to 6
+  months apart and 623 days beyond that.
+- **Stage-0 sojourn.**
+  The centre of the stage-0 sojourn penalty (`r P2_NATHANI_CENTRE` months) is from
+  a different study set than the growth types (@sec-types).
+- **Selection by treatment.**
+  Tumours left untreated long enough for two scans are the ones measured;
+  selection is not corrected.
+- **Common sigma.**
+  One within-study spread is used for all studies, which fits the four-band rows
+  poorly (@sec-fit).
+- **Length bias.**
+  $\kappa$ is not identifiable from the TVDT data; the base uses a stored value of
+  `r num(kappa0, 3)` and the model's own detection process gives
+  `r num(min(kap$kappa, kap_att$kappa, kap_m12$kappa), 2)` to
+  `r num(max(kap$kappa, kap_att$kappa, kap_m12$kappa), 2)` depending on the
+  surveillance assumption (@sec-debias).
+
+```{r}
+#| label: boot-check
+nh_fit <- readRDS(here::here("papers", "stochastic", "data-derived", "p2_nh_fit.rds"))
+has_boot <- !is.null(nh_fit$boot$draws) && nrow(nh_fit$boot$draws) > 0
+```
+
+- **Natural-history intervals.**
+  The fit file `p2_nh_fit.rds` holds `r if (has_boot) "bootstrap draws" else "no bootstrap draws"`,
+  so the bounds of the fitted natural-history parameters in `Parameters.csv` are
+  `r if (has_boot) "bootstrap percentiles" else "profile-likelihood intervals"`.
+  Growth-type uncertainty is carried by the variants, not sampled.
+
+## References {.unnumbered}
+
+- Mehrara et al. Cancer Res 2007;67:3970-3975 (specific growth rate against
+  doubling time).
+- Nathani et al. 2021 (meta-analysis of tumour volume doubling time; Tables 1 and 2).
+- Rich et al. 2020 (primary cohort and verification cohorts).
+- Villa et al. Gut 2016;65:861-869.
+- Weedon-Fekjær et al. Breast Cancer Res 2008;10:R41 (tumour growth rate from
+  screening data).

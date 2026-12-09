@@ -1,0 +1,25 @@
+id,source,site,western,modality,year,cut1,cut2,cut3,n1,n2,n3,n4,median,mean,sd,hcv,hbv,hcv_majority,include,note
+ebara_1986,nathani_2021,Japan,FALSE,US,1986,3,9,,9,5,8,,5.6,6.5,5.7,,14,FALSE,TRUE,"uncertain: SD printed garbled in Nathani Table 1 (""6.5±5.730.9123""); 5.7 taken."
+sheu_1985,nathani_2021,China,FALSE,US,1985,3,9,,10,17,4,,3.7,4.5,3.1,,86,FALSE,TRUE,
+okazaki_1989,nathani_2021,Japan,FALSE,"US,CT",1989,3,9,,10,4,1,,2.3,3.4,2.5,,13,FALSE,TRUE,
+yoshino_1983,nathani_2021,Japan,FALSE,"US,CT",1983,3,9,,7,7,2,,,3.9,3.2,,,FALSE,TRUE,
+barbara_1992,nathani_2021,Italy,TRUE,US,1992,3,9,,8,20,11,,5.6,6.7,4.3,,28,FALSE,TRUE,
+matsuhashi_1996_alcohol,nathani_2021,Japan,FALSE,US,1996,3,9,,14,7,0,,1.9,2.6,1.5441,100,,TRUE,TRUE,"habitual drinkers with type C cirrhosis; SD of 47 days from Matsuhashi 1996 p.445 (Nathani prints it garbled)."
+matsuhashi_1996_hcv,nathani_2021,Japan,FALSE,US,1996,3,9,,2,12,0,,,4.7,2.0,100,,TRUE,TRUE,
+trere_1995,nathani_2021,Italy,TRUE,US,1995,3,9,,2,7,11,,8.0,11.1,,,,FALSE,TRUE,"the spread printed by Nathani (2.2) is a standard error (Trere 1996 abstract reports standard errors); sd left NA. Published 1996."
+saitoh_1995,nathani_2021,Japan,FALSE,CT,1995,3,9,,1,4,16,,9.8,10.2,5.0,93,,TRUE,TRUE,
+sadek_1995,nathani_2021,USA,TRUE,MRI,1995,3,9,,4,2,0,,2.0,2.2,1.2,20,40,FALSE,TRUE,
+saito_1998,nathani_2021,Japan,FALSE,US,1998,3,9,,1,14,6,,4.7,6.8,5.3,91,,TRUE,TRUE,"Table 2 prints the indolent percentage as 2.9; the count 6 of 21 is used."
+kubota_2003,nathani_2021,Japan,FALSE,CT,2003,3,9,,12,9,1,,2.7,3.8,3.4,69,,TRUE,TRUE,
+nakajima_2002,nathani_2021,Japan,FALSE,"US,CT,MRI",2002,3,9,,21,12,1,,2.5,3.0,2.2,94,,TRUE,TRUE,
+taouli_2005,nathani_2021,USA,TRUE,"CT,MRI",2005,3,9,,4,8,4,,4.4,6.2,5.3,27,27,FALSE,TRUE,
+cucchetti_2005,nathani_2021,Italy,TRUE,"US,CT,MRI",2005,3,9,,34,25,3,,,,,65,,TRUE,TRUE,"Table 2 percentages use two denominators; counts are used."
+woo_2010,nathani_2021,Korea,FALSE,CT,2010,3,9,,1,4,0,,3.6,3.3,1.0,,100,FALSE,TRUE,
+villa_2016,nathani_2021,Italy,TRUE,CT,2016,1.7577,2.7105,3.6304,19,20,20,19,2.7269,3.5,3.0,56,,TRUE,TRUE,"quartile bands from Villa 2016 abstract: <=53, 54-82, 83-110, >=111 days (cut-offs 53.5, 82.5, 110.5 days); median 83 days; Nathani Table 2 uses the first cut only and labels the study 2014."
+rowe_2014,nathani_2021,UK,TRUE,,2014,,,,39,27,,,,5.0,,50,,TRUE,FALSE,"two bands at a specific growth rate of 1%, unit not stated in Nathani; excluded pending the primary paper. hcv printed as "">50%""."
+kim_2017,nathani_2021,Korea,FALSE,"CT,MRI",2017,2,,,110,159,,,2.4,,,,73,FALSE,TRUE,"two bands at 2 months."
+rich_2020_primary,rich_2020,USA,TRUE,"CT,MRI",2020,2.9569,9,11.9918,61,75,14,92,7.5105,,,68.3,3.6,TRUE,TRUE,"bands at 90 days, 9 months, 365 days. 61/89/92 at 90 and 365 days from Rich; 106 above 9 months from Nathani Table 2, so 14 between 9 months and 365 days. inferred: Nathani's 9-month cut applied to this cohort is 9 calendar months. Median 228.6 days. Quartiles 89.4 and 627.3 days (check only)."
+rich_2020_ucsf,rich_2020,USA,TRUE,"CT,MRI",2020,2.9569,11.9918,,38,69,12,,4.0082,,,58.8,23.5,TRUE,TRUE,"T1 lesions only; bands at 90 and 365 days; median 122 days; quartiles 65 and 217 days (check only). Aetiology from Rich Table 2."
+rich_2020_birmingham,rich_2020,UK,TRUE,"CT,MRI",2020,2.9569,11.9918,,11,27,19,,6.5051,,,42.1,7.0,FALSE,TRUE,"bands at 90 and 365 days; median 198 days; quartiles 102 and 990 days (check only). Aetiology from Rich Table 2 (HCV 42.1%, alcohol 29.8%)."
+rich_2020_primary_viral,rich_2020,USA,TRUE,"CT,MRI",2020,2.9569,11.9918,,47,70,60,,6.9,,,95.5,4.5,TRUE,FALSE,"subset of rich_2020_primary from Rich Table 1 (hepatitis C + B); bands at 90 and 365 days; median as reported (6.9 months). Never fitted together with rich_2020_primary. uncertain: Table 1 counts give an indolent share of 33.9%; the abstract prints 32.1%."
+rich_2020_primary_nonviral,rich_2020,USA,TRUE,"CT,MRI",2020,2.9569,11.9918,,12,18,30,,11.7,,,0,0,FALSE,FALSE,"subset of rich_2020_primary from Rich Table 1 (alcohol + NAFLD + other); bands at 90 and 365 days; median as reported (11.7 months). Never fitted together with rich_2020_primary. uncertain: Table 1 counts give an indolent share of 50.0%; the abstract prints 50.9%."

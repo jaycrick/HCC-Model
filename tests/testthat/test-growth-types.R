@@ -1,4 +1,4 @@
-# Tests for the tumour growth-type mixture (paper 2, plan NH-v1 S2):
+# Tests for the tumour growth-type mixture (paper 2; MODEL_NOTES N-01):
 # R/model_core.R (types_params, scale_type_p, mix_types_mat and the engines) and
 # R/simulation.R. Not in the publication. The suite runs under paper 1, whose
 # Parameters.csv has none of the type parameters, so every test supplies them.

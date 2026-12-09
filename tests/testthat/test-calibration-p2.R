@@ -1,4 +1,4 @@
-# Paper-2 likelihood (R/calibration_p2.R); plan NH-v1 S6.
+# Paper-2 likelihood (R/calibration_p2.R); MODEL_NOTES N-04, N-06.
 
 p2_base <- p2_base_params()
 p2_par <- unlist(p2_base[P2_PAR_NAMES])
@@ -10,7 +10,7 @@ test_that("p2_base_params has the documented growth types and mortality", {
   expect_equal(unlist(p2_base[MORT_HCC_NAMES]), setNames(rep(0, 4), MORT_HCC_NAMES))
   expect_equal(p2_base$Conf_p, 1)
   pis <- unname(round(gt[c("Pi_Fast", "Pi_Int", "Pi_Slow")], 4))
-  expect_equal(pis, c(0.3495, 0.2742, 0.3763))
+  expect_equal(pis, c(0.1351, 0.3904, 0.4745))
 })
 
 test_that("single-type medians are bit-identical to loglik_medians()", {

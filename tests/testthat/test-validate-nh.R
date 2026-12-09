@@ -52,6 +52,8 @@ test_that("chi-square helpers", {
 })
 
 test_that("false-positive share lies strictly inside its Spec_US band", {
+  fit <- readRDS(here::here("papers", "stochastic", "data-derived", "p2_nh_fit.rds"))
+  skip_if(is.null(fit$boot), "bootstrap stage not run")
   tab <- nh_validation_table()
   fp <- tab[tab$comparison == "false_positive_share", ]
   expect_equal(nrow(fp), 4)
