@@ -44,7 +44,10 @@ paper_path <- function(..., paper = getOption("hcc.paper", DEFAULT_PAPER)) {
 }
 
 # ----- Reproducibility --------------------------------------------------------
-set.seed(4567385)
+# Sourcing this file does not touch the random number generator. Each entry
+# script calls set.seed(DEFAULT_SEED) after it has sourced the R/ files, unless
+# it sets its own seed before its first random draw.
+DEFAULT_SEED <- 4567385
 
 # ----- Stage labels -----------------------------------------------------------
 stage_list <- c(
@@ -92,18 +95,18 @@ CONF_DEFAULTS <- as.list(c(
 # Pi_* are the shares of types at HCC onset (sum 1); Theta_Fast and Theta_Slow
 # scale the stage progression rates p_0..p_C (Theta_Int = 1 is the reference
 # type and is implied). Absent names mean one homogeneous type (paper 1).
-# Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+# Ref: Nathani 2021 (paper 2; not in the publication); MODEL_NOTES N-01, N-23
 TYPE_IDS <- c("Fast", "Int", "Slow")
 TYPE_PI_NAMES <- paste0("Pi_", TYPE_IDS)
 TYPE_THETA_NAMES <- c("Theta_Fast", "Theta_Slow")
 TYPE_NAMES <- c(TYPE_PI_NAMES, TYPE_THETA_NAMES)
 
-# Death of undiagnosed people (plan NH-v1 S3); all optional, default 0 (paper 1:
+# Death of undiagnosed people (paper 2); all optional, default 0 (paper 1:
 # the only death is the BCLC D -> Mortality progression). Mu_bg is the monthly
 # probability of non-HCC death from every undiagnosed state (Cirrhosis, 0..D and
 # Recall); Mu_0..Mu_C the monthly probability of HCC death from undiagnosed
 # stages 0..C. They are competing risks, so Mu_bg + Mu_X must be <= 1.
-# Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+# Ref: D'Amico 2006; Cheng 2018 (not in the publication); MODEL_NOTES N-16
 MORT_HCC_NAMES <- paste0("Mu_", STAGE_IDS[1:4])
 MORT_NAMES <- c("Mu_bg", MORT_HCC_NAMES)
 
