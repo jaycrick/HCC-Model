@@ -80,6 +80,9 @@ jobs:
         shell: bash
         run: rig run tools/check_globals.R
 
+      # The slow tier (NOT_CRAN=true) runs on Linux only.
       - name: Tests
         shell: bash
+        env:
+          NOT_CRAN: ${{ runner.os == 'Linux' && 'true' || 'false' }}
         run: rig run tests/testthat.R
