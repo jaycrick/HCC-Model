@@ -19,7 +19,7 @@ and outputs.
 | Folder | Paper | Status |
 |--------|-------|--------|
 | [`papers/2024-cancers`](papers/2024-cancers) | Cumming et al. **Improving Hepatocellular Carcinoma Surveillance Outcomes in Patients with Cirrhosis after Hepatitis C Cure: A Modelling Study.** *Cancers* 2024, 16(15), 2745. https://doi.org/10.3390/cancers16152745 | Published |
-| [`papers/stochastic`](papers/stochastic) | Stochastic model with additional compartments (working title); adds a 3-class due-until-attend adherence model fitted to aggregate data | In preparation |
+| [`papers/stochastic`](papers/stochastic) | Stochastic model with additional compartments (working title); adds a 3-class due-until-attend adherence model fitted to aggregate data; [open work](papers/stochastic/TODO.md) | In preparation |
 
 ## Data provenance and confidentiality
 
@@ -140,7 +140,7 @@ git lfs install
 ```
 .
 ├── R/                      # Shared model core (sourced, not run directly)
-│   ├── setup.R             # Libraries, seeds, constants, paper_path(), default parameters
+│   ├── setup.R             # Libraries, constants, paper_path(), default parameters
 │   ├── model_core.R        # Markov transitions, US detection, adherence model
 │   ├── simulation.R        # Stochastic (binomial) version of the cohort model
 │   ├── scenarios.R         # Scenario definitions as data; run_scenarios()
@@ -301,7 +301,13 @@ Rscript tools/check_globals.R      # undefined names
 Rscript -e 'testthat::test_dir("tests/testthat")'
 ```
 
-The suite takes a few seconds.
+The default (fast) tier takes about 5 minutes.
+Setting `NOT_CRAN=true` also runs the slow tests (optimiser smoke fits and the long fit checks); that tier takes about 6.5 minutes and is what CI runs on Linux.
+
+```bash
+NOT_CRAN=true Rscript -e 'testthat::test_dir("tests/testthat")'
+```
+
 Never run a paper's `run_all.R` as a test; it takes about 1-2 minutes (without `--bootstrap`).
 The tests fall into four groups:
 

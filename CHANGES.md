@@ -1,5 +1,89 @@
 # Changes
 
+## Unreleased: paper 2 fit code, sensitivity fits, design notes and reports, 2026-12-09
+
+No change to paper 1 or the golden fixtures. The values in `data/Parameters.csv`
+and `data/growth_types_fit.csv` are those of the entry below.
+
+- `R/fit_p2.R`: the fit logic of the natural-history calibration (start design,
+  profile grid and crossing search, bootstrap data draws, `param_rows`,
+  `p2_write_param_rows()`).
+- `tools/fit_p2_natural_history.R` options: `--stage rows`, `--write-csv`,
+  `--csv`, `--dispersed`, `--params-csv`, `--growth-csv`, `--growth-variant`,
+  `--terms`, `--nathani-centre`. The fit stage uses 16 starts (the 8 around
+  `Parameters.csv` and 8 Halton points); the refit reaches the stored optimum
+  (NLL difference under 1e-8, estimates within 1e-6).
+- `tools/fit_kappa_fixed_point.R`: iterates growth types, fit and `kappa_model`
+  to the fixed point; writes the base kappa only with `--write`.
+- `tools/fit_p2_sensitivity.R` and `data/nh_fit_sensitivity.csv`: the fit under
+  other growth types, without the sojourn penalty and with a shifted penalty
+  centre; report 03 has a section with the table and a figure.
+- `papers/stochastic/MODEL_NOTES.md` (design decisions with reasons, evidence
+  and uncertainty) and `papers/stochastic/TODO.md` (open work); comments in
+  `R/`, `tools/`, `tests/` and the reports cite the note ids.
+- New reports `00_quickstart` and `S1_bayesian_model`; `render_reports()`
+  renders five reports.
+- The seed constant `DEFAULT_SEED` is set by the entry points and the test
+  helper, not when `R/setup.R` is sourced.
+- A shared helper for the recall-pool month in `R/simulation.R` is used by both
+  stochastic engines, and `nll_p2()` calls `p2_par_types()` and `p2_absorb()`.
+  Results are bit-identical (seeded engine outputs and `nll_p2()` terms compared
+  with `identical()`).
+- CI runs the slow test tier on Linux (`NOT_CRAN=true`).
+- New tests: `test-fit-p2-build.R`, `test-fit-p2-rows.R`,
+  `test-fit-p2-sensitivity.R`, `test-tvdt-fit.R`.
+
+## Unreleased: growth types from per-study doubling-time data, paper 2 refit, 2026-12-09
+
+No change to paper 1, the engine or the golden fixtures.
+
+- `growth_types()` returns the `base` row of `data/growth_types_fit.csv`
+  (written by `tools/fit_growth_types.R` from `data/tvdt_studies.csv`); no fit
+  runs at call time. The pooled-count constants are no longer used by the
+  calibration.
+- Base: random-effects lognormal fit to the ten hepatitis C majority studies
+  (634 tumours), debiased with kappa 0.313 and shifted by the Rich 2020 T1
+  ratio 15.4 / 5.3 = 2.906. kappa is the fixed point of kappa -> growth types
+  -> natural-history fit -> `kappa_model` (recomputed 0.3135 at the fitted
+  parameters); `growth_types_fit.csv` stores 0.313. The shifted observed
+  median is 11.2 months and 47.0% of the shifted observed distribution lies
+  above 365 days (Rich non-viral: 11.7 months, 50.0-50.9%).
+- `data/Parameters.csv` growth types (fixed, LOWER = UPPER = POINT), before ->
+  after: `Pi_Fast` 0.349498 -> 0.135127, `Pi_Int` 0.274247 -> 0.390409,
+  `Pi_Slow` 0.376254 -> 0.474464, `Theta_Fast` 3 -> 2.868197, `Theta_Slow`
+  0.5 -> 0.254452. The mean stage-0 sojourn multiplier of the types is 2.30.
+- Natural-history refit under the new types: eight of eight starts reach NLL
+  58.4990 (before 58.4484; terms medians 6.206 -> 6.389, Khalili 5.549 ->
+  5.511, stage mix 46.787 -> 46.703, Nathani -0.093 -> -0.104). The bootstrap
+  is rerun with B = 500 (seed 20261202; 500 of 500 refits converge).
+  `Parameters.csv` POINT (LOWER-UPPER), before -> after; LOWER and UPPER are
+  bootstrap 2.5% and 97.5% percentiles except where stated:
+  - `p_0`: 0.077323 (0.044108-0.149621) -> 0.147496 (0.079299-0.268554)
+  - `p_A`: 0.045605 (0.032394-0.070833) -> 0.083768 (0.057585-0.130412)
+  - `p_B`: 0.379961 (0.230336-0.999998) -> 0.605051 (0.388372-0.999998)
+  - `p_C`: 0.374592 (0.240089-0.643027) -> 0.609628 (0.392137-0.887871)
+  - `p_D`: 0.159093 (0.133888-0.187125) -> 0.159093 (0.133846-0.187179),
+    profile interval (the bootstrap is bimodal at the integer boundary)
+  - `Sens_0`: 0.161847 (0.083958-0.327422) -> 0.165440 (0.085770-0.327297)
+  - `Sens_A`: 0.642620 (0.447960-0.839999) -> 0.679749 (0.461216-0.839999),
+    UPPER is the ordering bound
+  - `Sym_A`: 0.015099 (0.008100-0.029851) -> 0.014408 (0.007442-0.025519)
+  - `Sym_B`: 0.116289 (0.061148-0.270151) -> 0.118350 (0.053379-0.260909)
+  - `Sym_C`: 0.414249 (0.266127-0.583126) -> 0.432026 (0.263454-0.599684)
+- Stage-0 mean sojourn (months, Fast / Int / Slow / mixture), before -> after:
+  4.66 / 12.93 / 25.36 / 14.72 -> 2.72 / 6.78 / 25.13 / 14.94 (Nathani centre
+  16.2).
+- Validation (`output/validate_natural_history.csv`): 69 rows, 41 pass, 25
+  flag, 3 information.
+- `data/Parameters_nh_previous.csv` holds the natural-history rows from before
+  this refit. `Parameters_sources.csv`: source text of the five type rows
+  describes the doubling-time fit; refitted rows state the interval
+  convention.
+- Reports: `02_growth_types.qmd` is rewritten (data, model, fit, debiasing,
+  target population, options for the base, types, variants, validation,
+  limitations); `S1_bayesian_model.qmd` outlines a full Bayesian version of the
+  calibration (not implemented).
+
 ## Unreleased: Spec_US per scan (plan NH-v1 S10), 2026-12-03
 
 - Tzartzeva's specificity is per patient over follow-up, not per scan; so are
@@ -737,7 +821,7 @@ from G7.
 The baseline holds 6 further names (`Pr_Com_Adh_Lower/Upper`,
 `Pr_Non_Adh_Lower/Upper`, `Pr_PA_Att_Lower/Upper`) that no code in this repo
 writes. They are stale entries from the pre-publication naming, which was
-renamed to `p_CA`/`p_NA`/`p_Att` in the original Dropbox repository (commit
+renamed to `p_CA`/`p_NA`/`p_Att` in the original repository, kept in a shared folder outside the repository (commit
 e72e6aa). The old read-modify-write of `param_names.rds` never deleted them.
 The same quantities are written as `p_CA_*`, `p_NA_*`, `p_Att_*`, and those
 match the baseline `p_*` entries.
