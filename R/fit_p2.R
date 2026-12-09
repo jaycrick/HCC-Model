@@ -370,7 +370,8 @@ p2_write_param_rows <- function(csv, rows) {
         csv
       )
     }
-    rest <- sub("^[^,]*,[^,]*,[^,]*,[^,]*", "", lines[k])
+    # `[^,\r]` keeps a CRLF line ending (Windows checkouts) in `rest`
+    rest <- sub("^[^,]*,[^,]*,[^,]*,[^,\r]*", "", lines[k])
     lines[k] <- paste0(
       rows$PARAMETER[i],
       ",",

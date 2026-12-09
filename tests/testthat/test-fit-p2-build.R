@@ -189,6 +189,19 @@ test_that("p2_write_param_rows changes only the named rows and keeps the BOM", {
   )
 })
 
+test_that("p2_write_param_rows keeps CRLF line endings", {
+  tmp <- withr::local_tempfile(fileext = ".csv")
+  writeBin(charToRaw("PARAMETER,POINT,LOWER,UPPER\r\np_0,1,0,2\r\np_A,3,2,4\r\n"), tmp)
+  p2_write_param_rows(
+    tmp,
+    data.frame(PARAMETER = "p_0", POINT = 0.5, LOWER = 0.25, UPPER = 0.75)
+  )
+  expect_identical(
+    rawToChar(readBin(tmp, "raw", file.info(tmp)$size)),
+    "PARAMETER,POINT,LOWER,UPPER\r\np_0,0.5,0.25,0.75\r\np_A,3,2,4\r\n"
+  )
+})
+
 test_that("rewriting Parameters.csv from the stored rows leaves it byte-identical", {
   csv <- here::here("papers", "stochastic", "data", "Parameters.csv")
   tmp <- withr::local_tempfile(fileext = ".csv")
