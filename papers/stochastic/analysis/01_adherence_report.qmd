@@ -27,6 +27,88 @@ comp_cov <- read.csv(file.path(out, "adherence_model_comparison_withcovid.csv"))
 boot <- readRDS(
   here::here("papers", "stochastic", "data-derived", "adherence_bootstrap.rds")
 )
+library(ggplot2)
+source(here::here("R", "plot_theme.R"))
+CRIT <- c("BIC", "AICc", "ICL")
+add_deltas <- function(d) {
+  for (cn in CRIT) d[[paste0("d", cn)]] <- d[[cn]] - min(d[[cn]])
+  d$Att_Low <- ifelse(d$zero_low, "fixed at 0", "free")
+  d
+}
+crit_plot <- function(cn) {
+  d <- add_deltas(comp)
+  d <- d[d$K > 1, ]
+  d$y <- d[[paste0("d", cn)]]
+  d$Att_Low <- factor(d$Att_Low, levels = c("fixed at 0", "free"))
+  cols <- c("fixed at 0" = "#0072B2", "free" = "#D55E00")
+  ltys <- c("fixed at 0" = "solid", "free" = "dashed")
+  ggplot(d, aes(K, y, colour = Att_Low, linetype = Att_Low)) +
+    geom_line() +
+    geom_point(data = d[!d$degenerate, ], size = 2.5) +
+    geom_point(data = d[d$degenerate, ], shape = 21, fill = "white",
+               stroke = 1, size = 2.5, show.legend = FALSE) +
+    scale_colour_manual(values = cols, name = "Att_Low") +
+    scale_linetype_manual(values = ltys, name = "Att_Low") +
+    scale_x_continuous(breaks = 2:5) +
+    labs(x = "K (number of classes)", y = paste(cn, "minus the lowest", cn)) +
+    theme_hcc()
+}
+comp_note <- function(d) {
+  if (!any(d$degenerate)) return(invisible(NULL))
+  mark <- if (knitr::is_html_output()) "\u2020" else "$^\\dagger$"
+  cat("\n", mark, " Degenerate fit: a class share near zero, two classes ",
+      "with the same attendance probability, or a free attendance ",
+      "probability on the boundary.\n", sep = "")
+}
+comp_table <- function(d) {
+  d <- add_deltas(d)
+  dcols <- paste0("d", CRIT)
+  mins <- vapply(dcols, function(cn) which.min(d[[cn]]), integer(1))
+  if (knitr::is_html_output()) {
+    bold <- function(cn) {
+      force(cn)
+      function(value, index) {
+        if (index == mins[[cn]]) list(fontWeight = "bold") else NULL
+      }
+    }
+    defs <- list(
+      K = reactable::colDef(name = "K"),
+      Att_Low = reactable::colDef(name = "Att_Low"),
+      loglik = reactable::colDef(
+        name = "loglik",
+        cell = function(value, index) {
+          paste0(sprintf("%.2f", value), if (d$degenerate[index]) " \u2020")
+        }
+      ),
+      df = reactable::colDef(name = "df")
+    )
+    for (cn in dcols) {
+      defs[[cn]] <- reactable::colDef(
+        name = paste0("\u0394", sub("^d", "", cn)),
+        format = reactable::colFormat(digits = 2),
+        style = bold(cn)
+      )
+    }
+    reactable::reactable(
+      d[c("K", "Att_Low", "loglik", "df", dcols)],
+      columns = defs, sortable = TRUE, pagination = FALSE
+    )
+  } else {
+    out <- data.frame(
+      K = as.character(d$K),
+      Att_Low = d$Att_Low,
+      loglik = paste0(sprintf("%.2f", d$loglik),
+                      ifelse(d$degenerate, "$^\\dagger$", "")),
+      df = as.character(d$df)
+    )
+    for (cn in dcols) {
+      v <- sprintf("%.2f", d[[cn]])
+      v[mins[[cn]]] <- paste0("**", v[mins[[cn]]], "**")
+      out[[paste0("$\\Delta$", sub("^d", "", cn))]] <- v
+    }
+    knitr::kable(out, row.names = FALSE, align = c("r", "l", "r", "r", "r", "r", "r"))
+  }
+}
 f2 <- function(x) sprintf("%.3f", x)
 ci <- function(nm, kind) {
   lo <- mv[[paste0(nm, "_", kind, "_lo")]]
@@ -35,55 +117,57 @@ ci <- function(nm, kind) {
 }
 ```
 
-## Fit estimates
-
 The mixture model is fitted to `r mv[["adh_N"]]` people.
 Each class has a share Pi and a per-month attendance probability Att.
-Confidence intervals are profile-likelihood (4 free parameters) and parametric
-bootstrap (`r boot$B` draws).
-
-```{r}
-#| label: estimates
-pars <- c("Pi_Low", "Pi_Med", "Pi_High", "Att_Low", "Att_Med", "Att_High")
-get <- function(key) {
-  vapply(pars, function(p) unname(mv[paste0("adh_", p, key)]), numeric(1))
-}
-est <- data.frame(
-  parameter = pars,
-  estimate = round(get(""), 4),
-  boot_lo = round(get("_boot_lo"), 4),
-  boot_hi = round(get("_boot_hi"), 4),
-  profile_lo = round(get("_prof_lo"), 4),
-  profile_hi = round(get("_prof_hi"), 4)
-)
-knitr::kable(
-  est,
-  row.names = FALSE,
-  caption = "Table 1. Adherence fit estimates with bootstrap and profile intervals"
-)
-```
-
-Att_Low is fixed at `r mv[["adh_Att_Low"]]` and Pi_Med is derived, so neither has
-a profile interval.
-The high-attendance class holds `r f2(mv[["adh_Pi_High"]])` of people
-(bootstrap `r ci("adh_Pi_High", "boot")`).
 
 ## Model comparison
 
 ```{r}
-#| label: comparison
-cols <- c("K", "zero_low", "loglik", "df", "AIC", "BIC", "ICL", "dBIC")
-r1 <- function(d) {
-  d <- d[cols]
-  d[-(1:2)] <- lapply(d[-(1:2)], round, 2)
-  d
-}
-knitr::kable(r1(comp), row.names = FALSE, caption = "Table 2. Model comparison, base")
-knitr::kable(
-  r1(comp_cov),
-  row.names = FALSE,
-  caption = "Table 3. Model comparison, including COVID-period scans"
-)
+#| label: tbl-comparison
+#| tbl-cap: "Model comparison, base"
+comp_table(comp)
+```
+
+```{r}
+#| results: asis
+comp_note(comp)
+```
+
+::: {.panel-tabset}
+### BIC
+
+```{r}
+#| label: crit-plot-bic
+#| fig-width: 6
+#| fig-height: 3.5
+crit_plot("BIC")
+```
+
+### AICc
+
+```{r}
+#| label: crit-plot-aicc
+#| fig-width: 6
+#| fig-height: 3.5
+crit_plot("AICc")
+```
+
+### ICL
+
+```{r}
+#| label: crit-plot-icl
+#| fig-width: 6
+#| fig-height: 3.5
+crit_plot("ICL")
+```
+:::
+
+K = 1 is omitted from the plots (its ΔBIC is
+`r sprintf("%.2f", add_deltas(comp)$dBIC[comp$K == 1])`);
+a hollow point marks a degenerate fit.
+
+```{r}
+#| label: best-model
 best <- comp[which.min(comp$BIC), ]
 ```
 
@@ -100,6 +184,85 @@ The parametric bootstrap p-value (B = `r mv[["adh_lrt_boot_B"]]`) is
 A non-significant p supports fixing Att_Low at 0.
 uncertain: the boundary chi-square is an approximation for mixture models, so
 the bootstrap p is the more credible of the two.
+
+::: {.callout-note collapse="true" title="Including COVID-period scans changes the selection"}
+```{r}
+#| label: tbl-comparison-covid
+#| tbl-cap: "Model comparison, including COVID-period scans"
+comp_table(comp_cov)
+```
+
+```{r}
+#| results: asis
+comp_note(comp_cov)
+```
+:::
+
+## Fit estimates
+
+Confidence intervals are profile-likelihood (4 free parameters) and parametric
+bootstrap (`r boot$B` draws).
+
+```{r}
+#| label: tbl-estimates
+#| tbl-cap: "Adherence fit estimates with bootstrap and profile intervals"
+pars <- c("Pi_Low", "Pi_Med", "Pi_High", "Att_Low", "Att_Med", "Att_High")
+get <- function(key) {
+  vapply(pars, function(p) unname(mv[paste0("adh_", p, key)]), numeric(1))
+}
+est <- data.frame(
+  parameter = pars,
+  estimate = round(get(""), 4),
+  boot_lo = round(get("_boot_lo"), 4),
+  boot_hi = round(get("_boot_hi"), 4),
+  profile_lo = round(get("_prof_lo"), 4),
+  profile_hi = round(get("_prof_hi"), 4)
+)
+if (knitr::is_html_output()) {
+  num <- reactable::colDef(
+    name = "", na = "", format = reactable::colFormat(digits = 4)
+  )
+  reactable::reactable(
+    est,
+    rownames = FALSE,
+    sortable = FALSE,
+    pagination = FALSE,
+    columns = list(
+      parameter = reactable::colDef(name = "Parameter"),
+      estimate = reactable::colDef(
+        name = "Estimate", format = reactable::colFormat(digits = 4)
+      ),
+      boot_lo = num,
+      boot_hi = num,
+      profile_lo = num,
+      profile_hi = num
+    ),
+    columnGroups = list(
+      reactable::colGroup(name = "Bootstrap CI", columns = c("boot_lo", "boot_hi")),
+      reactable::colGroup(name = "Profile CI", columns = c("profile_lo", "profile_hi"))
+    )
+  )
+} else {
+  est_txt <- est
+  est_txt[-1] <- lapply(est[-1], function(x) {
+    ifelse(is.na(x), "", sprintf("%.4f", x))
+  })
+  knitr::kable(
+    est_txt,
+    row.names = FALSE,
+    align = c("l", rep("r", 5)),
+    col.names = c(
+      "Parameter", "Estimate", "Bootstrap low", "Bootstrap high",
+      "Profile low", "Profile high"
+    )
+  )
+}
+```
+
+Att_Low is fixed at `r mv[["adh_Att_Low"]]` and Pi_Med is derived, so neither has
+a profile interval.
+The high-attendance class holds `r f2(mv[["adh_Pi_High"]])` of people
+(bootstrap `r ci("adh_Pi_High", "boot")`).
 
 ## Goodness of fit
 
