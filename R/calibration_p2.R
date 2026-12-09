@@ -2,7 +2,7 @@
 # Mixture versions of the paper-1 likelihood terms (growth types), a
 # stage-at-diagnosis multinomial term, and a Nathani sojourn penalty.
 # Requires: R/setup.R, R/model_core.R, R/bootstrap.R, hypogeom, DescTools.
-# Ref: plan NH-v1 S6 and findings F1, F4, F5, F11, F15 (not in the publication);
+# Ref: MODEL_NOTES N-01, N-04, N-06, N-09, N-10, N-11 (not in the publication);
 # paper-1 terms: Cumming 2024, Supplement Sec. 2.1 (R/bootstrap.R).
 
 # ----- Constants --------------------------------------------------------------
@@ -27,15 +27,15 @@ P2_HORIZON <- 600
 P2_MIXED_S <- 0.2
 # AFP gain: Sens_X,AFP = 1 - (1 - Sens_X)(1 - a), a = 1 - 0.37/0.53, which maps
 # the pooled early-stage US sensitivity 0.47 to the US + AFP value 0.63.
-# Ref: Tzartzeva 2018 (TZA18-sensEarly, TZA18-sensUSAFP); plan Amendment 4.
+# Ref: Tzartzeva 2018 (TZA18-sensEarly, TZA18-sensUSAFP); MODEL_NOTES N-07.
 # inferred: a is our own derivation (README); a = 0 is the sensitivity bound.
 P2_AFP_A <- 1 - 0.37 / 0.53
 # Background (non-HCC) death per month for the paper-2 base.
-# Ref: D'Amico 2006; Cheng 2018 (plan S3).
+# Ref: D'Amico 2006; Cheng 2018; MODEL_NOTES N-16.
 P2_MU_BG <- 0.00168
 # Nathani 2021 stage-0 sojourn penalty: lognormal on the mixture-mean stage-0
 # sojourn, centre 16.2 months (USA/Europe, NAT21-sojourn0West), log-scale SD
-# 0.35. uncertain: the SD is a judgement (plan S6).
+# 0.35. uncertain: the SD is a judgement (MODEL_NOTES N-09).
 P2_NATHANI_CENTRE <- 16.2
 P2_NATHANI_SD <- 0.35
 
@@ -51,16 +51,26 @@ p2_growth_types <- function(...) growth_types(...)
 #' Base parameter list of the paper-2 fit.
 #'
 #' Paper 2's Parameters.csv (loaded as `load_params()` does), growth types from
-#' `growth_types()` defaults (Pi 0.3495 / 0.2742 / 0.3763, Theta 3 / 0.5),
+#' `growth_types()` defaults (Pi 0.1351 / 0.3904 / 0.4745, Theta 2.868 / 0.2545),
 #' `Mu_bg = 0.00168`, `Mu_0..Mu_C = 0`, `Conf_p = 1`. `Pi_Int` is the Pi_Int
 #' share (named `Pi_Int` in `TYPE_PI_NAMES`).
 #'
-#' Ref: plan NH-v1 S6; Amendment 1 (growth-type base).
+#' Ref: MODEL_NOTES N-02 (growth-type base).
 #'
+#' @param params_csv Parameter CSV (the paper's `Parameters.csv` by default).
+#' @param growth_csv Variants file for the growth types (`growth_types_fit.csv`
+#'   by default). Both paths let the kappa fixed-point tool work on temporary
+#'   copies.
+#' @param variant Row of `growth_csv` that supplies the growth types (the base
+#'   row by default; the sensitivity fits use the other rows).
 #' @return Named list.
-p2_base_params <- function() {
-  base <- load_params(here::here("papers", "stochastic", "data", "Parameters.csv"))
-  gt <- p2_growth_types()
+p2_base_params <- function(
+  params_csv = here::here("papers", "stochastic", "data", "Parameters.csv"),
+  growth_csv = do.call(here::here, as.list(GROWTH_FIT_CSV)),
+  variant = "base"
+) {
+  base <- load_params(params_csv)
+  gt <- growth_types_base(variant = variant, path = growth_csv)
   base[names(gt)] <- as.list(gt)
   base$Mu_bg <- P2_MU_BG
   base[MORT_HCC_NAMES] <- as.list(rep(0, length(MORT_HCC_NAMES)))
@@ -77,7 +87,7 @@ p2_base_params <- function() {
 #' `dhypogeom(x, probs_list[[1]], log = log)`. `x` must be a scalar (as
 #' `dhypogeom()` itself requires).
 #'
-#' Ref: plan NH-v1 S6 and Sec. 1d (not in the publication).
+#' Ref: MODEL_NOTES N-04 (not in the publication).
 #'
 #' @param x          Scalar count.
 #' @param probs_list List of probability vectors, one per type.
@@ -100,7 +110,7 @@ dmixhypogeom <- function(x, probs_list, w, log = FALSE) {
 #'
 #' Weighted sum of `hypogeom::phypogeom()` over types.
 #'
-#' Ref: plan NH-v1 S6 and Sec. 1d (not in the publication).
+#' Ref: MODEL_NOTES N-04 (not in the publication).
 #'
 #' @inheritParams dmixhypogeom
 #' @return Scalar probability P(X <= x).
@@ -113,7 +123,7 @@ pmixhypogeom <- function(x, probs_list, w) {
 #' `pbeta(F(x), k, n - k + 1) - pbeta(F(x - 1), k, n - k + 1)` with
 #' `k = mlen + 1 - j` (the k-th smallest; `dOrder(largest = TRUE)` convention).
 #'
-#' Ref: plan NH-v1 F15 (not in the publication).
+#' Ref: MODEL_NOTES N-05 (not in the publication).
 #'
 #' @inheritParams dmixhypogeom
 #' @param mlen,j  Sample size and rank (as `calibration_data$stage`).
@@ -132,8 +142,9 @@ p2_exact_median_pmf <- function(x, probs_list, w, mlen, j, log = FALSE) {
 #' `mlen` and `j` from `calibration_data$stage`) with the type-mixture density
 #' and distribution. `median_lik = "dOrder"` uses `DescTools::dOrder()`, the
 #' continuous order-statistic density applied to the discrete hypogeometric (the
-#' paper-1 form, F15). `median_lik = "exact"` uses the exact discrete pmf of the
-#' same order statistic (the j-th largest, as `dOrder(largest = TRUE)`), i.e.
+#' paper-1 form; MODEL_NOTES N-05). `median_lik = "exact"` uses the exact
+#' discrete pmf of the same order statistic (the j-th largest, as
+#' `dOrder(largest = TRUE)`), i.e.
 #' `pbeta(F(x), k, n - k + 1) - pbeta(F(x - 1), k, n - k + 1)` with
 #' `k = mlen + 1 - j` (the k-th smallest).
 #'
@@ -141,7 +152,7 @@ p2_exact_median_pmf <- function(x, probs_list, w, mlen, j, log = FALSE) {
 #' inferred: diagnosed untreated patients are not length-unbiased, so Pi is an
 #' approximation.
 #'
-#' Ref: Supplement Sec. 2.1.2-2.1.3; plan NH-v1 S6, F5, F15.
+#' Ref: Supplement Sec. 2.1.2-2.1.3; MODEL_NOTES N-04, N-05.
 #'
 #' @param par_types  List (one per type) of the five stage probabilities p_0..p_D.
 #' @param w          Type weights.
@@ -222,7 +233,7 @@ p2_engine_params <- function(par, base) {
 #' s programme + (1 - s) none. Counts are combined, then normalised, then
 #' collapsed to each group's `stage_set`.
 #'
-#' Ref: plan NH-v1 S5-S6, F1; papers/stochastic/data/README.md (regimes).
+#' Ref: MODEL_NOTES N-06; papers/stochastic/data/README.md (regimes).
 #' uncertain: the external programmes' adherence is unknown (README).
 #'
 #' @param par   Named vector over `P2_PAR_NAMES`.
@@ -314,7 +325,7 @@ P2_TERMS <- c("medians", "khalili", "stage_mix", "nathani")
 #' terms medians, khalili and hong_analytic equals `neg_log_lik()` on the paper
 #' stochastic data (Hong 52/156).
 #'
-#' Ref: Supplement Sec. 2.1.3; plan NH-v1 S6, F5, F15.
+#' Ref: Supplement Sec. 2.1.3; MODEL_NOTES N-04, N-05.
 #'
 #' @param par         Named vector over `P2_PAR_NAMES` (probability scale).
 #' @param terms       Subset of `P2_TERMS` and "hong_analytic".
@@ -329,7 +340,7 @@ P2_TERMS <- c("medians", "khalili", "stage_mix", "nathani")
 #'   the stage-mix targets, in row order.
 #' @param exclude     NULL, or "dataset|group" keys of stage-mix fit groups to drop.
 #' @param nathani_centre  Centre (months) of the Nathani stage-0 sojourn term;
-#'   the bootstrap replaces it with a draw (plan NH-v1 Amendment 7).
+#'   the bootstrap replaces it with a draw (MODEL_NOTES N-12).
 #' @return Scalar NLL, or NaN if any parameter is outside [0, 1]; attribute
 #'   "terms" is a named vector of the term values.
 nll_p2 <- function(
@@ -363,35 +374,17 @@ nll_p2 <- function(
   if (!is.null(dx)) {
     cal$dx <- dx
   }
-  pi_k <- unlist(base[TYPE_PI_NAMES])
-  theta <- c(base$Theta_Fast, 1, base$Theta_Slow)
-  keep <- pi_k > 0
-  pi_k <- pi_k[keep]
-  theta <- theta[keep]
-  # per type p_0..p_D: scale_type_p() on p_0..p_C, p_D unscaled
-  par_types <- lapply(theta, function(th) {
-    unlist(scale_type_p(as.list(par[STAGE_P_NAMES]), th))
-  })
+  # per type p_0..p_D and weights Pi (types with Pi = 0 dropped)
+  pt <- p2_par_types(par, base)
+  par_types <- pt$types
+  pi_k <- pt$w
   out <- setNames(rep(0, length(terms)), terms)
   if ("medians" %in% terms) {
     out["medians"] <- -loglik_medians_p2(par_types, pi_k, cal$stage$med, median_lik)
   }
   if ("khalili" %in% terms) {
     dx <- cal$dx
-    absorb <- Reduce(
-      `+`,
-      Map(
-        function(p, w) {
-          w *
-            end_state_probs(
-              likelihood_matrix(p[[1]], p[[2]], par[["Sens_0"]], par[["Sens_A"]]),
-              par[["Sens_0"]]
-            )
-        },
-        par_types,
-        pi_k
-      )
-    )
+    absorb <- p2_absorb(par, base)
     out["khalili"] <- -(dbinom(dx[["Dx_0"]], dx[["n_early"]], absorb[1], log = TRUE) +
       dbinom(
         dx[["Dx_A"]],
@@ -436,8 +429,8 @@ nll_p2 <- function(
 
 #' Per-type stage probabilities and weights of a paper-2 parameter vector.
 #'
-#' The same construction as inside `nll_p2()` (`scale_type_p()` on p_0..p_C, p_D
-#' unscaled; types with Pi = 0 dropped).
+#' Used by `nll_p2()` (`scale_type_p()` on p_0..p_C, p_D unscaled; types with
+#' Pi = 0 dropped).
 #'
 #' @param par   Named vector over `P2_PAR_NAMES`.
 #' @param base  Base parameter list.
@@ -474,7 +467,7 @@ p2_absorb <- function(par, base = p2_base_params()) {
   )
 }
 
-# ----- Ordered detection parameters (plan Amendment 5) ----------------------------
+# ----- Ordered detection parameters (MODEL_NOTES N-10) ----------------------------
 
 # Chains ordered by stage, highest last: Sens_0 <= ... <= Sens_D and
 # Sym_A <= ... <= Sym_D. The p_X are not ordered.

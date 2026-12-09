@@ -29,6 +29,33 @@ sim_workup <- function(pos, sens, spec) {
   list(dx = dx, false = false, back = back, missed = back[2:6])
 }
 
+#' One month of the recall pool (people awaiting the confirmatory test).
+#'
+#' Progression, then symptomatic detection, then the confirmatory test for
+#' `Conf_p` of those still in Recall (binomial; no draw at `Conf_p = 1`), in
+#' that order. Used by both stochastic engines when `Conf_delay = 1`.
+#'
+#' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
+#'
+#' @param rec       Length-7 counts in Recall at the start of the month.
+#' @param p_move    Length-6 progression probabilities of states 1..6.
+#' @param sym_prob  Length-7 symptomatic detection probabilities.
+#' @param conf      List from `conf_params()`.
+#' @param sens      Length-7 `c(0, Sens_Conf_0..D, 0)`.
+#' @return List: `rec` (still waiting), `sym` (diagnosed by symptoms), `w`
+#'   (`sim_workup()` result for those tested) and `tested` (number tested).
+sim_recall_month <- function(rec, p_move, sym_prob, conf, sens) {
+  move <- rbinom(6, rec[1:6], p_move)
+  rec <- rec - c(move, 0) + c(0, move)
+  sym <- rbinom(7, rec, sym_prob)
+  rec <- rec - sym
+  # Conf_p of Recall is tested; the rest waits. No draw at Conf_p = 1.
+  tested <- if (conf$Conf_p < 1) rbinom(7, rec, conf$Conf_p) else rec
+  rec <- rec - tested
+  w <- sim_workup(tested, sens, conf$Spec_Conf)
+  list(rec = rec, sym = sym, w = w, tested = sum(tested))
+}
+
 #' Detail list of a stochastic engine from its running counts.
 #'
 #' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
@@ -51,7 +78,7 @@ sim_detail <- function(dx, recalls, conf_tests, false_dx, missed, rec) {
 
 #' Mortality parameters for the stochastic engines (scalars), or NULL.
 #'
-#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#' Ref: D'Amico 2006; Cheng 2018 (paper 2 extension; not in the publication)
 #'
 #' @param params  Named parameter list (scalars).
 #' @return NULL when inactive, else `mort_params()` with `hcc` a length-7 vector.
@@ -70,7 +97,7 @@ sim_mort_params <- function(params) {
 #' (so the marginal probabilities are `Mu_bg` and `Mu_X`). Called only when
 #' mortality is active, so no extra random numbers are drawn otherwise.
 #'
-#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#' Ref: D'Amico 2006; Cheng 2018 (paper 2 extension; not in the publication)
 #'
 #' @param vec   Length-7 counts.
 #' @param mort  List from `sim_mort_params()`.
@@ -84,7 +111,7 @@ sim_mort_step <- function(vec, mort) {
 
 #' Add `deaths_bg` and `deaths_hcc` (length 7, named) to a detail list if active.
 #'
-#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#' Ref: D'Amico 2006; Cheng 2018 (paper 2 extension; not in the publication)
 #'
 #' @param res   Detail list.
 #' @param mort  `sim_mort_params()` result or NULL.
@@ -124,7 +151,7 @@ sum_runs <- function(runs, detail) {
 #' dynamics do not depend on it. Called only when types are active, so no extra
 #' random numbers are drawn otherwise.
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @param types   List from `types_params()` (scalars).
 #' @param params  Named parameter list.
@@ -201,7 +228,7 @@ simulate_cohort <- function(
   dbg <- dhcc <- rep(0, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       d <- sim_mort_step(vec, mort)
       vec <- d$vec
       dx[7] <- dx[7] + sum(d$hcc)
@@ -224,19 +251,14 @@ simulate_cohort <- function(
     vec <- vec - sym
     held <- rep(0, 7)
     if (conf_on && delay == 1) {
-      move <- rbinom(6, rec[1:6], p_move)
-      rec <- rec - c(move, 0) + c(0, move)
-      sym <- rbinom(7, rec, sym_prob)
-      dx <- dx + sym
-      rec <- rec - sym
-      # Conf_p of Recall is tested; the rest waits. No draw at Conf_p = 1.
-      tested <- if (conf$Conf_p < 1) rbinom(7, rec, conf$Conf_p) else rec
-      rec <- rec - tested
-      w <- sim_workup(tested, sens, conf$Spec_Conf)
+      r <- sim_recall_month(rec, p_move, sym_prob, conf, sens)
+      rec <- r$rec
+      dx <- dx + r$sym
+      w <- r$w
       dx <- dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + sum(tested)
+      conf_tests <- conf_tests + r$tested
       held <- w$back
     }
     if (i %% m == 0) {
@@ -287,7 +309,7 @@ simulate_cohort <- function(
 #' Sens_X). See that function for the clock and `init` semantics (`q` is per
 #' due month).
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S3 (not in the publication). Confirmatory step:
+#' Ref: not in the publication (paper 2; MODEL_NOTES N-22). Confirmatory step:
 #' papers/stochastic/literature/confirmatory_test_spec.md (also not in the
 #' publication); no extra random numbers are drawn at the default confirmatory
 #' parameters.
@@ -348,7 +370,7 @@ simulate_cohort_due <- function(
   dbg <- dhcc <- rep(0, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       for (k in seq_len(m)) {
         d <- sim_mort_step(slots[[k]], mort)
         slots[[k]] <- d$vec
@@ -374,19 +396,14 @@ simulate_cohort_due <- function(
     }
     back <- rep(0, 7)
     if (conf_on && delay == 1) {
-      move <- rbinom(6, rec[1:6], p_move)
-      rec <- rec - c(move, 0) + c(0, move)
-      sym <- rbinom(7, rec, sym_prob)
-      dx <- dx + sym
-      rec <- rec - sym
-      # Conf_p of Recall is tested; the rest waits. No draw at Conf_p = 1.
-      tested <- if (conf$Conf_p < 1) rbinom(7, rec, conf$Conf_p) else rec
-      rec <- rec - tested
-      w <- sim_workup(tested, sens, conf$Spec_Conf)
+      r <- sim_recall_month(rec, p_move, sym_prob, conf, sens)
+      rec <- r$rec
+      dx <- dx + r$sym
+      w <- r$w
       dx <- dx + w$dx
       false_dx <- false_dx + w$false
       missed <- missed + w$missed
-      conf_tests <- conf_tests + sum(tested)
+      conf_tests <- conf_tests + r$tested
       back <- w$back
     }
     due <- slots[[m]]
