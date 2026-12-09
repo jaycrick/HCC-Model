@@ -7,8 +7,8 @@ Open items only. Design reasons and evidence are in
 - **Scenario analyses.** The surveillance-improvement scenarios of the paper are
   not run yet. They are the planned use of the stochastic cohort engine
   (`simulate_by_adherence()`), with the fitted parameters in `data/Parameters.csv`.
-- **Stage-0 sojourn penalty.** Decide whether to keep the centre of 16.2 months,
-  drop the penalty, or re-derive the centre with the aetiology shift and the
+- **Stage-0 sojourn penalty.** The base keeps the centre of 16.2 months for now.
+  Decide whether to keep it, drop the penalty, or re-derive the centre with the aetiology shift and the
   length-bias correction of the growth types. The stage-0 progression and
   sensitivity depend on this choice (MODEL_NOTES N-09, N-14;
   `data/nh_fit_sensitivity.csv`).

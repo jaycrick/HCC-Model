@@ -328,6 +328,10 @@ inferred: the centre (the number of doublings and the pooled TVDT are from the
 literature; their product is ours).
 uncertain: the SD of 0.35 is a judgement.
 uncertain: whether the penalty belongs in the base fit.
+The base keeps the penalty at 16.2 months as an interim choice: of the three
+runs it gives the stage-0 parameters closest to the fit with the pooled growth
+classes (mixture stage-0 sojourn 14.7 months; see `CHANGES.md`). The choice is
+open in `TODO.md` pending expert input.
 
 ## N-10. Detection parameters are ordered by stage
 
