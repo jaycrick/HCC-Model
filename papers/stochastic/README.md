@@ -1,5 +1,7 @@
 # Paper 2: stochastic model with additional compartments (in preparation)
 
+The paper is developed on the branch [`paper2`](https://github.com/jaycrick/HCC-Model/tree/paper2); this folder on `main` is a placeholder.
+
 Working folder for the second paper. It uses the stochastic version of the model
 (`R/simulation.R`) and extends the model structure with additional compartments.
 Rename the folder (for example `papers/2027-<journal>/`) once the target is known,
