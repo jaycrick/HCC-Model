@@ -6,7 +6,7 @@
 # under an approved gate and record the gate in the commit message.
 #
 # REGENERATED 2026-11-24: the input table changed intentionally (data-rule
-# change per plan amendment: scans and end converted to whole months before the
+# change: scans and end converted to whole months before the
 # merge/push rule). The fit code did not change.
 #
 # REGENERATED 2026-11-25 (approved): the base table switched to the pre-COVID

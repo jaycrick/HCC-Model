@@ -371,7 +371,7 @@ for (adh in c("scheduled", "due")) {
   }
 }
 
-# ----- Geometric work-up time (Conf_p, plan NH-v1 S4) --------------------------
+# ----- Geometric work-up time (Conf_p; MODEL_NOTES N-17) ----------------------------
 
 test_that("Conf_p = 1 equals absent Conf_p; invalid values are errors", {
   base <- conf_pars(Spec_US = 0.9, Sens_Conf_0 = 0.7, Conf_delay = 1)

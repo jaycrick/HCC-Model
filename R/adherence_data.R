@@ -20,7 +20,7 @@ MONTH_DAYS <- 30.4375
 #' first scan is never shifted (people are due at the start). Two scans in the
 #' same month have g = 0 and merge.
 #'
-#' Ref: plan 2026-11-24, Sec. 7 amendments (whole-month shift rule).
+#' Ref: MODEL_NOTES N-21 (whole-month shift rule).
 #'
 #' @param us_months   Sorted integer months since start, duplicates allowed.
 #' @param end_month   Integer end of follow-up, in months since start.
@@ -60,7 +60,7 @@ regularise_us_months <- function(us_months, end_month, gap = 6, merge_below = 3)
 #' after the previous KEPT scan is ignored (it neither counts nor resets the
 #' clock); the end of follow-up is not moved. Used on integer months (gap = 6).
 #'
-#' Ref: plan 2026-11-24, finding F10 (sensitivity analysis); no paper reference.
+#' Ref: MODEL_NOTES N-21 (sensitivity analysis); no paper reference.
 #'
 #' @param us   Sorted integer scan months since start.
 #' @param gap  Minimum spacing between kept scans, in months.
@@ -84,7 +84,7 @@ drop_in_gap <- function(us, gap) {
 #' A += 1, d = s + m (m months not due after attending). After the last scan,
 #' F += max(0, end_month - d).
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S1 step 3.
+#' Ref: MODEL_NOTES N-19 (A and F as sufficient statistics).
 #'
 #' @param us_months  Integer scan months since start, sorted, spaced >= m.
 #' @param end_month  End of follow-up in months since start.

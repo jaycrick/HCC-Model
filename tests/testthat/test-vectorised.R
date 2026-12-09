@@ -1,5 +1,5 @@
 # Tests for the vectorised engine (screen_cohort_mat, screen_by_adherence_mat,
-# life_add_vec) against loops of the scalar public functions (plan EFF-1, S2).
+# life_add_vec) against loops of the scalar public functions.
 
 boot50 <- prepare_draws(head(resampled_pars_fin, 50))
 # Full parameter lists (one element per parameter, length 50), merged over the

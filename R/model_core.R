@@ -25,7 +25,7 @@ SYM_B_RATIO <- 8
 #' Override named parameters, erroring on any name that is not a parameter.
 #'
 #' This is what stops a typo such as `p_att` from silently returning the
-#' baseline (finding C2).
+#' baseline.
 #'
 #' The optional confirmatory-test parameters (`CONF_NAMES`, paper 2) are always
 #' accepted, also when `params` does not contain them (paper 1's CSV does not);
@@ -169,7 +169,7 @@ conf_params <- function(params) {
 #' engines then take their original code path. Otherwise all five names are
 #' required and the shares must sum to 1 (tolerance 1e-8).
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @param params  Named parameter list (elements of length 1 or N).
 #' @return NULL, or list(pi = list of 3 shares Fast, Int, Slow; theta = list of
@@ -198,7 +198,7 @@ types_params <- function(params) {
 #' p_X,k = 1 - (1 - p_X)^theta_k (rate multiplied by theta_k); p_D is driven by
 #' liver function and is not scaled. `theta == 1` leaves p unchanged exactly.
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @param params  Named parameter list.
 #' @param theta   Rate multiplier (length 1 or length of the parameters).
@@ -221,7 +221,7 @@ scale_type_p <- function(params, theta) {
 #' Cirrhosis dynamics do not depend on it, so splitting the starting Cirrhosis
 #' cohort by Pi_k at month 0 is exactly equivalent (independent assignment).
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @param types   List from `types_params()`.
 #' @param engine  `function(x, params, n, conf)` returning the engine's list.
@@ -261,7 +261,7 @@ mix_types_mat <- function(types, engine, x, params, n, conf, N) {
 #' Non-HCC deaths are removed from the cohort and never reach `dx[, 7]`; they
 #' are counted in `deaths_bg`.
 #'
-#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#' Ref: D'Amico 2006; Cheng 2018 (paper 2 extension; not in the publication)
 #'
 #' @param params  Named parameter list (elements of length 1 or N).
 #' @param N       Number of cohorts.
@@ -288,7 +288,7 @@ mort_params <- function(params, N = 1) {
 
 #' One month of deaths among undiagnosed people (N x 7 state matrix).
 #'
-#' Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3 (not in the publication)
+#' Ref: D'Amico 2006; Cheng 2018 (paper 2 extension; not in the publication)
 #'
 #' @param vec   N x 7 people (undiagnosed or in Recall) by true state.
 #' @param mort  List from `mort_params()`.
@@ -326,7 +326,7 @@ mort_result <- function(res, mort, bg, hcc) {
 #' checks that `Conf_delay` is 0 or 1 and the same for all N cohorts, that
 #' `0 < Conf_p <= 1` and that `Conf_p = 1` when `Conf_delay = 0` (the test is
 #' then immediate). `Conf_p` is the monthly probability that a person in Recall
-#' has the confirmatory test (geometric wait; plan NH-v1 S4).
+#' has the confirmatory test (geometric wait, paper 2 extension).
 #'
 #' Ref: papers/stochastic/literature/confirmatory_test_spec.md (not in the publication)
 #'
@@ -471,7 +471,7 @@ screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
   dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       d <- mort_step(vec, mort)
       vec <- d$vec
       Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
@@ -512,7 +512,7 @@ screen_cohort_core_mat <- function(Pr_Att, params, n, t, m, conf) {
 #' the result is the Pi-weighted sum over the types (`mix_types_mat()`);
 #' otherwise the original engine runs unchanged.
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @inheritParams screen_cohort_core_mat
 #' @return As `screen_cohort_core_mat()`.
@@ -579,7 +579,7 @@ screen_cohort_conf_mat <- function(
   dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       d <- mort_step(vec, mort)
       vec <- d$vec
       Dx[, 7] <- Dx[, 7] + rowSums(d$hcc)
@@ -672,8 +672,8 @@ screen_cohort_conf_mat <- function(
 #' the first model step is month 1; a person with exposure T months in the data
 #' corresponds to t = T model months, month i being data month i - 1.
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S3 (not in the publication); the monthly
-#' sequence follows Cumming 2024, Fig. 1.
+#' Ref: not in the publication (paper 2); the monthly sequence follows
+#' Cumming 2024, Fig. 1. MODEL_NOTES N-22.
 #'
 #' @param q       Monthly attendance probability while due, length 1 or N.
 #' @param params  Named parameter list; each element has length 1 or N.
@@ -726,7 +726,7 @@ screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
   dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       for (k in seq_len(m)) {
         d <- mort_step(slots[[k]], mort)
         slots[[k]] <- d$vec
@@ -773,7 +773,7 @@ screen_cohort_due_core_mat <- function(q, params, n, t, m, init, conf) {
 #' Entry point of the due engine; see `screen_cohort_due_core_mat()` for the
 #' arguments and the return value. Growth types as in `screen_cohort_mat()`.
 #'
-#' Ref: Nathani 2021; plan NH-v1 S2 (not in the publication)
+#' Ref: Nathani 2021 (paper 2 extension; not in the publication)
 #'
 #' @inheritParams screen_cohort_due_core_mat
 #' @return As `screen_cohort_due_core_mat()`.
@@ -845,7 +845,7 @@ screen_cohort_due_conf_mat <- function(
   dbg <- dhcc <- matrix(0, N, 7)
   for (i in 1:t) {
     if (!is.null(mort)) {
-      # Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3: deaths first (mort_params)
+      # Ref: D'Amico 2006; Cheng 2018: deaths first (mort_params)
       for (k in seq_len(m)) {
         d <- mort_step(slots[[k]], mort)
         slots[[k]] <- d$vec
@@ -981,7 +981,7 @@ screen_cohort <- function(Pr_Att, ..., n = 100, t = 120, m = 6, params = params_
 #' Requires every element of ADH_PI_NAMES and ADH_ATT_NAMES in `params` (never
 #' reads p_NA, p_CA or p_Att) and checks the shares sum to 1 (tolerance 1e-8).
 #'
-#' Ref: plan 2026-11-24 (paper 2); not in the publication.
+#' Ref: not in the publication (paper 2).
 #'
 #' @param params  Named parameter list.
 #' @return list(pi = shares Low, Med, High; q = attendance probabilities).
@@ -1015,7 +1015,7 @@ due_class_params <- function(params) {
 #' Ref: Cumming 2024, Sec. 2.1 (p. 4: completely adherent, partially adherent
 #' and non-adherent cohorts), Table 3 (p_NA, p_CA, p_Att); Supplement
 #' Sec. 3.1 (Pr(partially adherent) = 1 - Pr(non-) - Pr(completely adherent)).
-#' "due": plan 2026-11-24 / not in the publication.
+#' "due": not in the publication (paper 2).
 #'
 #' @param params     Named parameter list; each element has length 1 or N.
 #' @param n          Cohort size (length 1 or N).
@@ -1217,7 +1217,7 @@ dfs <- function(Parameter, value, ...) {
 #' Ref: none (code safeguard).
 #'
 #' Bootstrap tibbles carry scenario/result columns next to the parameter
-#' columns; life_add() rejects unknown names (finding C2), so every
+#' columns; life_add() rejects unknown names, so every
 #' pmap(..., life_add) call selects the parameter columns explicitly.
 #'
 #' @param df  Tibble of parameter draws (one row per draw).

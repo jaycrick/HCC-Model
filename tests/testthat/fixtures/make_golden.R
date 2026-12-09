@@ -1,6 +1,6 @@
 # ONE-OFF generator for tests/testthat/fixtures/golden.rds.
 #
-# RULE: run ONCE against the unmodified code (step S1 of the review plan).
+# RULE: run ONCE against the unmodified code.
 # NEVER regenerate to make a failing test pass. Regenerate only under an
 # approved gate (G1..G9; G8 = exact absorption probabilities, G9 = optimiser and
 # local bootstrap refit) and record the gate in the commit message.

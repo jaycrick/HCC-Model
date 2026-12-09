@@ -2,7 +2,7 @@
 # matrix builder, annual->monthly conversion, and the progress_untreated /
 # screen_cohort engine agreement (gate G1).
 
-test_that("life_add() rejects unknown parameter names (finding C2)", {
+test_that("life_add() rejects unknown parameter names", {
   expect_error(
     life_add(p_att = 1),
     "unknown parameter(s): p_att",

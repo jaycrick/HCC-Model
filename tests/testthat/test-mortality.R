@@ -1,9 +1,9 @@
-# Tests for death of undiagnosed people (paper 2, plan NH-v1 S3): R/model_core.R
+# Tests for death of undiagnosed people (paper 2): R/model_core.R
 # (mort_params, mort_step and the engines) and R/simulation.R. Not in the
 # publication. Mu_bg is non-HCC death from every undiagnosed state (incl.
 # Recall); Mu_0..Mu_C is HCC death from undiagnosed stages. Each month, deaths
 # come first (competing risks), then the existing sequence on the survivors.
-# Ref: D'Amico 2006; Cheng 2018; plan NH-v1 S3
+# Ref: D'Amico 2006; Cheng 2018; MODEL_NOTES N-16
 
 source(here::here("R", "simulation.R"))
 

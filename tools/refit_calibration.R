@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# One-off calibration refit (gates G8 + G9; plan EFF-2).
+# One-off calibration refit (gates G8 + G9).
 #
 # Refits the point MLE and all bootstrap resamples with fit_mle() (exact
 # absorption probabilities, Nelder-Mead + bounded logit L-BFGS-B polish),

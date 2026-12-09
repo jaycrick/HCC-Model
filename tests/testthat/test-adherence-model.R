@@ -1,5 +1,5 @@
-# "due-until-attend" adherence engine (screen_cohort_due_mat, plan 2026-11-24
-# S3): consistency with the scheduled engine, conservation, person-level scan
+# "due-until-attend" adherence engine (screen_cohort_due_mat; MODEL_NOTES N-22):
+# consistency with the scheduled engine, conservation, person-level scan
 # counts and the stochastic analogue.
 
 source(here::here("R", "simulation.R"))

@@ -241,7 +241,7 @@ test_that("the refit's point fit from the fixed starts reproduces the CSV", {
   )
 })
 
-# Expected to FAIL until the CSV is regenerated from fit_mle (plan step T3).
+# The CSV values are the fit_mle optimum (regenerated from fit_mle).
 test_that("G9: fit_mle from c(NM_START, CSV) reproduces the CSV", {
   fit <- fit_mle(list(NM_START, csv_par))
   for (nm in NLL_PAR_NAMES) {

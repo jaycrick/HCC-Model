@@ -23,18 +23,18 @@ test_that("life_add() anchors are bit-for-bit stable", {
     tolerance = 1e-12,
     label = "life_add(p_NA=1, p_CA=0) no-screening anchor (README)"
   )
-  # plan anchors, independent of the fixture
+  # reference values, independent of the fixture
   expect_equal(
     life_add(),
     68.0342135997, # G8/G9 refit (was 68.023264456)
     tolerance = 1e-9,
-    label = "life_add() vs plan anchor 68.0342135997"
+    label = "life_add() vs reference value 68.0342135997"
   )
   expect_equal(
     life_add(p_NA = 1, p_CA = 0),
     14.8634470581, # G8/G9 refit (was 14.8567745055)
     tolerance = 1e-9,
-    label = "life_add(p_NA=1,p_CA=0) vs plan anchor 14.8634470581"
+    label = "life_add(p_NA=1,p_CA=0) vs reference value 14.8634470581"
   )
 })
 
@@ -141,7 +141,7 @@ test_that("life_tibble() is stable for both parameter CSVs", {
 
 test_that("param_names.rds names are stable", {
   # NB: analysis scripts mutate this tracked file; the fixture pins the
-  # names as they were when S1 was run (working-tree copy).
+  # names as they were when the fixture was made (working-tree copy).
   expect_identical(
     names(readRDS(paper_path("data-derived", "param_names.rds"))),
     golden$param_names,

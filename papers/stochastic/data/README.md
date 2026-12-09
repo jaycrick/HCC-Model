@@ -119,20 +119,68 @@ Regimes (how the group's attendance is modelled):
 - `programme`: the fitted Att_Med and Att_High classes, renormalised by Pi_Med and Pi_High.
   Uncertain: the external programmes' adherence is unknown.
 - `mixedNS`: a share s = 0.2 follows the programme regime and 1 - s follows `none`.
-  Uncertain (sensitivity 0 to 0.4), because non-surveillance groups mix never and inconsistently screened people (plan F1).
+  Uncertain (sensitivity 0 to 0.4), because non-surveillance groups mix never and inconsistently screened people (MODEL_NOTES N-06).
 
 Modality: `US`, or `US_AFP` with Sens_X,AFP = 1 - (1 - Sens_X)(1 - a), a = 1 - 0.37/0.53 = 0.302, so that the pooled early-stage US sensitivity 0.47 (TZA18-sensEarly) becomes the US + AFP value 0.63 (TZA18-sensUSAFP).
 inferred: a is our own derivation. Tzartzeva pools the two figures over partly different studies (not paired comparisons), so a is uncertain; a = 0 (no AFP gain) is the sensitivity bound.
 
 Huang counts are rebuilt from the rounded percentages (22/59/8/6/5 and 6/41/24/18/11) by largest-remainder (Hamilton) rounding to n: floor each n*p, then give the remaining units to the largest fractional parts.
 
-Bias notes (F10):
+Bias notes (MODEL_NOTES N-08):
 
 - Non-surveillance groups include non-cirrhotic people and undiagnosed cirrhosis, which likely biases Sym_X low.
 - Hong has no BCLC 0 category, so stage 0 sits in A/B.
 
-Use (F9): Huang and Hong are fitted.
-Cheng (HCV only; thesis, US + AFP, liberal D staging) was planned as a down-weighted fit target but is held out for validation (2026-12-01): the fit could not reproduce its stage mix (8% stage 0, 20% D) and it pulled the stage-0 sojourn to 7.6 months against Nathani's 16.2.
+Use (MODEL_NOTES N-08): Huang and Hong are fitted.
+Cheng (HCV only; thesis, US + AFP, liberal D staging) is held out for validation: the fit could not reproduce its stage mix (8% stage 0, 20% D) and it pulled the stage-0 sojourn to 7.6 months against Nathani's 16.2.
 Lim 2025 (Asia-Pacific, mixed aetiology, only the 0/A share reported), Haq 2021 (UK) and Hui 2024 (single network, high uptake) are also held out for validation.
 
 The mixedNS share s needs s > 0: with s = 0 and Sym_0 = 0 the model cannot produce the stage-0 diagnoses seen in Huang NS, so the sensitivity range for s is about 0.1-0.4, not 0-0.4.
+
+## Tumour volume doubling time studies (tvdt_studies.csv)
+
+One row per study cohort, with its own band cut-offs.
+Sources are Nathani 2021 (Tables 1 and 2) and Rich 2020.
+Blank cells are `NA`; logical columns are `TRUE` or `FALSE`.
+Columns:
+
+- `id`, `source` (`nathani_2021` or `rich_2020`), `site`, `western`, `modality` (imaging used), `year`.
+- `cut1`, `cut2`, `cut3`: band cut-offs for tumour volume doubling time (TVDT), in months, strictly increasing.
+  A cohort with k cut-offs has k + 1 bands.
+- `n1` to `n4`: tumours per band, `n1` the fastest band (TVDT up to `cut1`).
+  The last band is open-ended.
+- `median`, `mean`, `sd`: reported TVDT summaries in months.
+- `hcv`, `hbv`: percent of patients with hepatitis C or B; blank where the source gives no figure for that virus.
+- `hcv_majority`: `TRUE` when `hcv` is at least 50.
+- `include`: `TRUE` for rows in the fitting set.
+  `rowe_2014` is excluded because its cut-off unit is not stated.
+  The two `rich_2020_primary_*` rows are subsets of `rich_2020_primary` and are never fitted together with it.
+- `note`: provenance, source misprints and corrections.
+  Entries starting `inferred:` are our own assumptions; entries starting `uncertain:` are unresolved points.
+
+Counts for `rich_2020_primary` combine Rich's bands at 90 days and 365 days with Nathani's count above 9 months.
+Cut-offs given in days in the source are converted to months by dividing by 30.4375.
+
+## Growth-type fits (growth_types_fit.csv)
+
+One row per variant of the growth-type fit, written by `tools/fit_growth_types.R` at full numeric precision.
+Columns:
+
+- `variant`: `base`, `V1` to `V11`, and `validation_no_rich`.
+- `family` (`lognormal` on TVDT or `gamma` on the growth rate 1/TVDT), `study_set`, `n_studies`, `n_tumours`.
+- `loc`, `tau`, `sigma`: fitted location (log median TVDT in months; log rate parameter for gamma), between-study SD, within-study spread (shape for gamma).
+- `kappa`, `shift`: length-bias exponent and location multiplier applied to the fitted distribution. The base shift is 15.4 / 5.3 = 2.906, the ratio of the median TVDT of non-viral to viral tumours in the T1 subgroup of Rich 2020; V5 uses the whole-cohort ratio 11.7 / 6.9 = 1.696.
+- `Pi_Fast`, `Pi_Int`, `Pi_Slow`, `Theta_Fast`, `Theta_Slow`: growth types (TVDT up to 3, 3 to 9, over 9 months).
+- `sojourn_mult`: mean stage-0 sojourn multiplier, the sum over types of `Pi / Theta`.
+- `nll`: negative log-likelihood of the fit.
+
+## Sensitivity of the natural-history fit (nh_fit_sensitivity.csv)
+
+One row per run of `tools/fit_p2_sensitivity.R` (fit stage only), deterministic and without timestamps.
+Columns:
+
+- `label`, `description`, `variant` (row of `growth_types_fit.csv` that supplies the growth types), `terms` (likelihood terms, comma list), `nathani_centre` (months).
+- `nll`: negative log-likelihood at the optimum; comparable only between runs with the same terms and growth types.
+- `p_0` to `p_D`, `Sens_0`, `Sens_A`, `Sym_A`, `Sym_B`, `Sym_C`: the ten estimates.
+- `soj0_Fast`, `soj0_Int`, `soj0_Slow`, `soj0_mixture`: stage-0 sojourn in months (1 / `p_0` of each growth type, and the Pi-weighted sum).
+- `n_starts`, `start_agreement` (starts within 1e-4 NLL of the best), `nll_start_max` (worst start).

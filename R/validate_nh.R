@@ -1,21 +1,21 @@
 # File R/validate_nh.R
 #
-# Validation of the paper-2 natural-history fit (plan NH-v1 S8). One table with
+# Validation of the paper-2 natural-history fit (MODEL_NOTES N-18). One table with
 # a pass/flag status per comparison:
 #   1. stage mixes (validation groups, plus the fit groups, in-sample);
 #   2. fitted Sym_X vs Worthington detection hazards (consistency check, NOT
-#      independent: Worthington calibrated to Huang; unit inferred, F12);
+#      independent: Worthington calibrated to Huang; unit inferred);
 #   3. per-person probability of at least one false-positive ultrasound vs
 #      Cheng (8%) and Hui (18%);
-#   4. stage-0 sojourn by growth type vs Nathani (16.2 months, F2);
-#   5. F15 sensitivity: exact-median refit vs the MLE.
+#   4. stage-0 sojourn by growth type vs Nathani (16.2 months; MODEL_NOTES N-09);
+#   5. exact-median sensitivity: refit vs the MLE (MODEL_NOTES N-05).
 #
 # Stage-mix rows: status is judged on a posterior-predictive band (pred_lo,
 # pred_hi: observed counts simulated with the group n for every bootstrap draw);
 # status_param keeps the parameter-band status. Each group also gets a Pearson
 # chi-square predictive p row (flag if p < 0.05). Status rule for the rest:
 # "pass" if the target lies inside the model's 95% band (2.5 and
-# 97.5% quantiles over the bootstrap parameter draws of the S7 fit); else
+# 97.5% quantiles over the bootstrap parameter draws of the fit); else
 # "flag". Items 1 to 4 use the MLE as the model value. Band = natural-history
 # parameter uncertainty only: the growth types and the other fixed values are
 # not resampled; the parameter band adds no observed-count error. Exception:
@@ -24,8 +24,8 @@
 # Deterministic (the only RNG is the seeded predictive simulation).
 # nh_validation_table() returns the table; nh_write_validation() writes
 # papers/stochastic/output/validate_natural_history.csv (git-ignored).
-# Moved from papers/stochastic/analysis/03_validate_natural_history.R (plan
-# QR-v1 Q1). Needs R/setup.R, model_core.R, bootstrap.R and calibration_p2.R
+# Moved from papers/stochastic/analysis/03_validate_natural_history.R.
+# Needs R/setup.R, model_core.R, bootstrap.R and calibration_p2.R
 # loaded, plus hypogeom and DescTools.
 
 # Seed of the posterior-predictive simulation (RESAMPLE_RNG_KIND).
@@ -160,7 +160,7 @@ nh_pred_p <- function(obs_stat, sim_stats) mean(sim_stats >= obs_stat)
 nh_validation_table <- function() {
   fit <- readRDS(here::here("papers", "stochastic", "data-derived", "p2_nh_fit.rds"))
   base <- p2_base_params()
-  par <- unlist(base[P2_PAR_NAMES]) # Parameters.csv values (S7 fit)
+  par <- unlist(base[P2_PAR_NAMES]) # Parameters.csv values
   draws <- fit$boot$draws
   n_draw <- nrow(draws)
   # Draws cover the free parameters; Sens_B is fixed at its CSV value.
@@ -247,7 +247,10 @@ nh_validation_table <- function() {
       b[1, 2],
       nh_monthly_prob(w[[3]]),
       sprintf("%s (h = %s per year, unit inferred)", w[[2]], w[[3]]),
-      "Not independent: Worthington calibrated to Huang (F12). Sym_D = 1 fixed."
+      paste(
+        "Not independent: Worthington calibrated to Huang (MODEL_NOTES N-18).",
+        "Sym_D = 1 fixed."
+      )
     )
   }
 
@@ -318,7 +321,10 @@ nh_validation_table <- function() {
       P2_NATHANI_CENTRE,
       "NAT21-sojourn0West",
       if (is_mix) {
-        "Compared directly (the fit penalises it); 1-2 cm doubling context (F2)."
+        paste(
+          "Compared directly (the fit penalises it);",
+          "1-2 cm doubling context (MODEL_NOTES N-09)."
+        )
       } else {
         "Per-type values are context only: Nathani gives one pooled figure."
       },
@@ -330,7 +336,7 @@ nh_validation_table <- function() {
     )
   }
 
-  # 5. F15 exact-median sensitivity -------------------------------------------
+  # 5. Exact-median sensitivity -------------------------------------------
   ex <- fit$exact_median$refit$par
   boot_sd <- apply(draws, 2, sd)
   for (nm in colnames(draws)) {
@@ -343,7 +349,7 @@ nh_validation_table <- function() {
       NA_real_,
       NA_real_,
       par[[nm]],
-      "S7 MLE (Parameters.csv)",
+      "MLE (Parameters.csv)",
       sprintf(
         "change %+.4f (%+.1f%%); bootstrap SD %.4f; flag if |change| > SD",
         d,

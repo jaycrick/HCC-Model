@@ -9,7 +9,7 @@
 #   l = sum_cells n * log( sum_c pi_c q_c^A (1 - q_c)^F ).
 # All functions are pure: no file I/O, no set.seed (random draws come from the
 # caller's RNG state or are passed in as arguments). Depends on stats only.
-# Ref: plan 2026-11-24 (paper 2, papers/stochastic); no published reference.
+# Ref: no published reference (paper 2, papers/stochastic); MODEL_NOTES N-19.
 
 # ----- Constants --------------------------------------------------------------
 
@@ -74,7 +74,7 @@ adh_xlogy <- function(x, y) {
 
 #' Cells x 3 matrix of log( pi_c q_c^A (1 - q_c)^F ).
 #'
-#' Ref: plan 2026-11-24, finding F2.
+#' Ref: MODEL_NOTES N-19 (sufficient statistics A and F).
 #'
 #' @param pi,q  Length-3 vectors (see adh_unpack()).
 #' @param tab   Count table with columns A, F, n.
@@ -106,7 +106,7 @@ adh_row_lse <- function(lt) {
 
 #' Weighted log-likelihood of the adherence model.
 #'
-#' Ref: plan 2026-11-24, finding F2 (l = sum n log sum_c pi_c q_c^A (1-q_c)^F).
+#' Ref: MODEL_NOTES N-19 (l = sum n log sum_c pi_c q_c^A (1-q_c)^F).
 #'
 #' @param par  Named numeric vector or list with the names ADH_FREE_NAMES.
 #' @param tab  Count table with columns A, F, n.
@@ -128,7 +128,7 @@ adherence_loglik <- function(par, tab) {
 
 #' Posterior class probabilities (responsibilities) for each cell.
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S2 (E-step).
+#' Ref: MODEL_NOTES N-19 (E-step).
 #'
 #' @param par  See adherence_loglik().
 #' @param tab  Count table with columns A, F, n.
@@ -217,7 +217,7 @@ adh_check_fix <- function(fix) {
 #' classes are sorted by q among the free slots, permuting pi and q together.
 #' Ties are left as they are.
 #'
-#' Ref: plan 2026-11-24, finding F3 (label switching).
+#' Ref: MODEL_NOTES N-20 (label switching).
 #'
 #' @param par       Named 5-vector.
 #' @param fix_names Names of the fixed parameters.
@@ -314,7 +314,7 @@ adh_em_one <- function(start, tab, fixv, tol, maxit) {
 #' free (other fixed at f) -> (1 - f) * plogis(z); both fixed -> nothing free.
 #' Free q's: plogis(z).
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S2 (logit/softmax scale, as in R/bootstrap.R).
+#' Ref: MODEL_NOTES N-19 (logit/softmax scale, as in R/bootstrap.R).
 #'
 #' @param fixv  Named numeric vector of fixed parameters.
 #' @return list(n, to_par = function(z), to_z = function(par)).
@@ -421,7 +421,7 @@ adh_optim_one <- function(start, tab, fixv, tol, maxit) {
 #' fixed q or fixed pi stay in their slot; the free ones are sorted among the
 #' free slots).
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S2; pattern of fit_mle() in R/bootstrap.R.
+#' Ref: MODEL_NOTES N-19; pattern of fit_mle() in R/bootstrap.R.
 #'
 #' @param tab       Count table with columns A, F, n.
 #' @param method    "em" (default) or "optim".
@@ -495,7 +495,7 @@ fit_adherence <- function(
 #' Free class shares use the softmax / scaled logit of adh_transform().
 #' Multi-start Nelder-Mead + BFGS from the given starts.
 #'
-#' Ref: plan 2026-11-24, Sec. 7 (profile ordering amendment).
+#' Ref: MODEL_NOTES N-20 (ordering in the profile refits).
 #'
 #' @param tab    Count table.
 #' @param fixv   Named numeric vector of pinned parameters.
@@ -931,7 +931,7 @@ adherence_bootstrap <- function(tab, B, fit_args = list(), counts) {
 #' due_exposure(scan_months, T, m) computes: F counts due months without a
 #' scan, A the scans. Uses the caller's RNG state.
 #'
-#' Ref: plan 2026-11-24, Sec. 4 S2/S3; consistent with due_exposure() in
+#' Ref: MODEL_NOTES N-19, N-22; consistent with due_exposure() in
 #' R/adherence_data.R.
 #'
 #' @param par             Named parameters (ADH_FREE_NAMES).
